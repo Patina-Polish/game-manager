@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Who, with what, and where: one shape each -->
+    <path
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M5,3.5H19A2.5,2.5 0 0,1 21.5,6V14.5A2.5,2.5 0 0,1 19,17H11L6.5,21V17H5A2.5,2.5 0 0,1 2.5,14.5V6A2.5,2.5 0 0,1 5,3.5z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:fillType="evenOdd"
+        android:pathData="M5,10.3a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:fillType="evenOdd"
+        android:pathData="M12,8.2l2.2,3.9h-4.4z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:fillType="evenOdd"
+        android:pathData="M15.4,8.6h3.4v3.4h-3.4z" />
+</vector>

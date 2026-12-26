@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,9 +37,18 @@ private const val MAX_PLAYERS = 6
 
 private enum class Tab(val title: String, val icon: Int) {
     GRID("Grid", R.drawable.ic_grid),
-    SUGGEST("Suggest", R.drawable.ic_add),
+    SUGGEST("Suggest", R.drawable.ic_suggest),
     HISTORY("History", R.drawable.ic_history),
 }
+
+/** Same order as [CardSet.categories]. */
+private val CATEGORY_ICONS = listOf(R.drawable.ic_suspects, R.drawable.ic_weapons, R.drawable.ic_rooms)
+
+private val CardSet.icon
+    get() = when (this) {
+        CardSet.CLASSIC -> R.drawable.ic_classic
+        CardSet.WINERY -> R.drawable.ic_winery
+    }
 
 @Composable
 fun TrackerApp(game: Game?, onChange: (Game?) -> Unit) {
@@ -68,7 +78,7 @@ private fun SetupScreen(onStart: (Game) -> Unit) {
             },
         ) {
             Section("Card set") {
-                Chips(CardSet.entries, { it == cardSet }, { it.title }) {
+                Chips(CardSet.entries, { it == cardSet }, { it.title }, { it.icon }) {
                     if (it != cardSet) hand = emptyList()
                     cardSet = it
                 }
@@ -91,8 +101,8 @@ private fun SetupScreen(onStart: (Game) -> Unit) {
                 if (players.size < MAX_PLAYERS) TextButton({ others = others + "" }) { Text("Add player") }
             }
             Section("Your cards (${hand.size})") {
-                cardSet.categories.forEach { (title, cards) ->
-                    Text(title, style = MaterialTheme.typography.labelLarge)
+                cardSet.categories.forEachIndexed { i, (title, cards) ->
+                    Heading(title, CATEGORY_ICONS[i], MaterialTheme.typography.labelLarge)
                     Chips(cards, { it in hand }, { it }) { hand = if (it in hand) hand - it else hand + it }
                 }
             }
@@ -181,8 +191,8 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
         }
         HorizontalDivider()
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) {
-            game.cardSet.categories.forEach { (title, cards) ->
-                item(key = title) { Heading(title) }
+            game.cardSet.categories.forEachIndexed { i, (title, cards) ->
+                item(key = title) { Heading(title, CATEGORY_ICONS[i]) }
                 items(cards, key = { it }) { card ->
                     val solved = card in knowledge.solution
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -271,7 +281,7 @@ private fun SuggestScreen(game: Game, onSave: (Suggestion) -> Unit) {
             }
         }
         game.cardSet.categories.forEachIndexed { i, (title, options) ->
-            Section(title.dropLast(1)) {
+            Section(title.dropLast(1), CATEGORY_ICONS[i]) {
                 Chips(options, { it == picks[i] }, { it }) { card ->
                     if (shown == picks[i]) shown = null
                     picks = picks.toMutableList().also { it[i] = card }
@@ -372,23 +382,42 @@ private fun Form(
 }
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun Section(title: String, icon: Int? = null, content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp)) {
-            Heading(title)
+            Heading(title, icon)
             content()
         }
     }
 }
 
 @Composable
-private fun Heading(text: String) =
-    Text(text, Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+private fun Heading(text: String, icon: Int? = null, style: TextStyle = MaterialTheme.typography.titleMedium) {
+    Row(
+        Modifier.padding(top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(painterResource(icon), null)
+        Text(text, Modifier.semantics { heading() }, style = style)
+    }
+}
 
 @Composable
-private fun <T> Chips(options: List<T>, selected: (T) -> Boolean, label: (T) -> String, onClick: (T) -> Unit) {
+private fun <T> Chips(
+    options: List<T>,
+    selected: (T) -> Boolean,
+    label: (T) -> String,
+    icon: ((T) -> Int)? = null,
+    onClick: (T) -> Unit,
+) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { FilterChip(selected(it), { onClick(it) }, { Text(label(it)) }) }
+        options.forEach {
+            FilterChip(
+                selected(it), { onClick(it) }, { Text(label(it)) },
+                leadingIcon = icon?.let { icon -> { Icon(painterResource(icon(it)), null, Modifier.size(FilterChipDefaults.IconSize)) } },
+            )
+        }
     }
 }
 
