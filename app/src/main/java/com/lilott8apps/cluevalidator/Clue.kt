@@ -62,6 +62,9 @@ class Knowledge(private val game: Game) {
     /** true: certainly holds it. false: certainly does not. null: not certain. */
     fun holds(player: Int, card: String): Boolean? = facts[player to card]
 
+    /** The player certain to hold this card, or null. */
+    fun holder(card: String): Int? = players.firstOrNull { holds(it, card) == true }
+
     /** Cards the disprover may have shown, or empty if the disproof tells us nothing beyond the certain facts. */
     fun possible(s: Suggestion): List<String> = when {
         s.disprover == null || s.shown != null || s.cards.any { holds(s.disprover, it) == true } -> emptyList()

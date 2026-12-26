@@ -90,6 +90,15 @@ class KnowledgeTest {
         assertEquals(false, k.holds(ann, "Rope"))
     }
 
+    @Test fun holderIsKnownOnlyWhenCertain() {
+        val k = Knowledge(game(Suggestion(ME, cards, bob, "Rope"), Suggestion(ann, listOf("Mayor Green", "Dagger", "Hall"), cat)))
+        assertEquals(ME, k.holder("Study"))
+        assertEquals(bob, k.holder("Rope"))
+        assertNull(k.holder("Dagger")) // Cat may have shown it
+        assertNull(k.holder("Kitchen"))
+        assertNull(Knowledge(game(Suggestion(ME, cards, null))).holder("Rope")) // the solution has no holder
+    }
+
     @Test fun contradictionsAreFlagged() {
         assertFalse(Knowledge(game(Suggestion(ann, cards, bob))).conflict)
         assertTrue(Knowledge(game(Suggestion(ME, cards, bob, "Rope"), Suggestion(ME, cards, cat, "Rope"))).conflict)

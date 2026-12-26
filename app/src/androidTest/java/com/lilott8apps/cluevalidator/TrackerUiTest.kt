@@ -36,4 +36,24 @@ class TrackerUiTest {
         rule.onNodeWithText("Suggest").performClick()
         rule.onNodeWithText("Hall").assertIsNotSelected()
     }
+
+    @Test
+    fun knownCardsAreLabelled() {
+        val seen = Suggestion(ME, listOf("Miss Scarlett", "Dagger", "Hall"), 1, "Dagger")
+        val nobody = Suggestion(ME, listOf("Chef White", "Rope", "Study"), null)
+        val game = Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope"), listOf(seen, nobody))
+        rule.setContent { TrackerApp(game) {} }
+        rule.onNodeWithContentDescription("Dagger, not the solution").assertExists()
+
+        rule.onNodeWithText("Suggest").performClick()
+        rule.onNodeWithText("Already known", substring = true).assertDoesNotExist()
+        listOf("Chef White ★", "Rope · yours", "Hall").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        rule.onNodeWithText("Already known: Chef White is the solution, Rope is yours").assertExists()
+        rule.onNodeWithText("Dagger · Ann").performScrollTo().performClick()
+        rule.onNodeWithText("Already known: Chef White is the solution, Ann has Dagger").assertExists()
+
+        rule.onNodeWithText("History").performClick()
+        rule.onNodeWithText("Dagger · Ann", substring = true).assertExists()
+        rule.onNodeWithText("Rope · yours", substring = true).assertExists()
+    }
 }
