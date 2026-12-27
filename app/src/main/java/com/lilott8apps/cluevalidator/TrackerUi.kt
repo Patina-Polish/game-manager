@@ -2,12 +2,15 @@ package com.lilott8apps.cluevalidator
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -32,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private const val MAX_PLAYERS = 6
@@ -121,9 +125,28 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
     // Keeps a half-entered suggestion while another tab is showing.
     val tabStates = rememberSaveableStateHolder()
 
-    BackHandler(tab != Tab.GRID) { tab = Tab.GRID }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun open(new: Tab) {
+        tab = new
+        snackbar.currentSnackbarData?.dismiss() // it would cover Save
+    }
+
+    /** Saves the change and announces what it let us work out. */
+    fun update(new: Game) {
+        val found = Knowledge(new).deducedSince(knowledge)
+        onChange(new)
+        snackbar.currentSnackbarData?.dismiss()
+        if (found.isNotEmpty()) scope.launch {
+            snackbar.showSnackbar("Worked out:\n" + found.joinToString("\n"), withDismissAction = true, duration = SnackbarDuration.Indefinite)
+        }
+    }
+
+    BackHandler(tab != Tab.GRID) { open(Tab.GRID) }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(game.cardSet.title) },
@@ -142,7 +165,7 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
                 Tab.entries.forEach {
                     NavigationBarItem(
                         selected = tab == it,
-                        onClick = { tab = it },
+                        onClick = { open(it) },
                         icon = { Icon(painterResource(it.icon), null) },
                         label = { Text(it.title) },
                     )
@@ -151,9 +174,11 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
         },
     ) { padding ->
         Column(Modifier.padding(padding)) {
-            if (knowledge.conflict) {
+            knowledge.contradiction?.let { contradiction ->
+                val advice = if (knowledge.suspects.isEmpty()) "No single suggestion explains this. Check several, and your hand."
+                else "Check ${either(knowledge.suspects.map { "#$it" })} in History."
                 Text(
-                    "These entries contradict each other. Check History and your hand for a mistake.",
+                    "$contradiction\n$advice",
                     Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(16.dp),
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
@@ -162,13 +187,11 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
                 when (tab) {
                     Tab.GRID -> GridScreen(game, knowledge)
                     Tab.SUGGEST -> SuggestScreen(game, knowledge) {
-                        onChange(game.copy(suggestions = game.suggestions + it))
+                        update(game.copy(suggestions = game.suggestions + it))
                         tabStates.removeState(Tab.SUGGEST)
                         tab = Tab.GRID
                     }
-                    Tab.HISTORY -> HistoryScreen(game, knowledge) { index ->
-                        onChange(game.copy(suggestions = game.suggestions.filterIndexed { i, _ -> i != index }))
-                    }
+                    Tab.HISTORY -> HistoryScreen(game, knowledge, ::update)
                 }
             }
         }
@@ -198,25 +221,22 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
                 items(cards, key = { it }) { card ->
                     val solved = card in knowledge.solution
                     val ruledOut = !solved && knowledge.holder(card) != null
-                    val highlight = if (solved) Modifier.background(colors.primaryContainer, RoundedCornerShape(6.dp)) else Modifier
-                    Row(highlight, verticalAlignment = Alignment.CenterVertically) {
+                    val look = if (solved) Modifier.padding(vertical = 1.dp).background(solutionColor(), RoundedCornerShape(6.dp)) else Modifier
+                    val onSolution = if (solved) onSolutionColor() else null
+                    Row(look, verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             if (solved) "★ $card" else card,
                             Modifier.weight(2.2f).padding(horizontal = 4.dp).semantics {
                                 if (solved) contentDescription = "$card, solution"
                                 if (ruledOut) contentDescription = "$card, not the solution"
                             },
-                            color = when {
-                                solved -> colors.onPrimaryContainer
-                                ruledOut -> colors.outline
-                                else -> colors.onSurface
-                            },
+                            color = onSolution ?: if (ruledOut) colors.outline else colors.onSurface,
                             textDecoration = if (ruledOut) TextDecoration.LineThrough else null,
                             fontWeight = if (solved) FontWeight.Bold else null,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         game.players.forEachIndexed { i, name ->
-                            Cell(name, card, knowledge.holds(i, card), knowledge.confidence(i, card), Modifier.weight(1f))
+                            Cell(name, card, knowledge.holds(i, card), knowledge.confidence(i, card), onSolution, Modifier.weight(1f))
                         }
                     }
                 }
@@ -224,30 +244,37 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
         }
         HorizontalDivider()
         Text(
-            "✓ holds it   ✗ doesn't   · unknown   dashed % = may have shown it\n★ solution   crossed-out name = not the solution",
+            "○ has it   ✗ doesn't   · unknown   dashed % = may have shown it\n★ green row = solution   crossed-out name = not the solution",
             Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium,
         )
     }
 }
 
-/** Certain facts are filled; uncertain shares are dashed and a different color. */
+// Fixed colors: a monochrome system theme would make every theme color look alike.
+/** Only ever means "this is the solution". */
 @Composable
-private fun Cell(player: String, card: String, holds: Boolean?, confidence: Double?, modifier: Modifier) {
+private fun solutionColor() = if (isSystemInDarkTheme()) Color(0xFF81C784) else Color(0xFF1B5E20)
+
+@Composable
+private fun onSolutionColor() = if (isSystemInDarkTheme()) Color.Black else Color.White
+
+/** The holder is circled; uncertain shares are dashed and a different color. [onSolution] is the ✗ color in the solution's row, which is already filled. */
+@Composable
+private fun Cell(player: String, card: String, holds: Boolean?, confidence: Double?, onSolution: Color?, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(6.dp)
-    // Fixed colors: a monochrome system theme would make every theme color look alike.
-    val dark = isSystemInDarkTheme()
-    val uncertain = if (dark) Color(0xFFFFB74D) else Color(0xFF8A5000)
-    val held = if (dark) Color(0xFF81C784) else Color(0xFF2E7D32)
+    val uncertain = if (isSystemInDarkTheme()) Color(0xFFFFB74D) else Color(0xFF8A5000)
     val (text, description) = when {
-        holds == true -> "✓" to "certain, holds it"
+        holds == true -> "" to "certain, holds it"
         holds == false -> "✗" to "certain, does not hold it"
         confidence != null -> percent(confidence) to "uncertain, ${percent(confidence)}"
         else -> "·" to "unknown"
     }
     val look = when {
-        holds == true -> Modifier.background(held, shape)
-        holds == false -> Modifier.background(colors.surfaceContainerHighest, shape)
+        holds == true -> Modifier.drawBehind {
+            drawCircle(colors.onBackground, 9.dp.toPx(), style = Stroke(3.dp.toPx()))
+        }
+        holds == false && onSolution == null -> Modifier.background(colors.surfaceContainerHighest, shape)
         holds == null && confidence != null -> Modifier.drawBehind {
             val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
             drawRoundRect(uncertain, cornerRadius = CornerRadius(6.dp.toPx()), style = Stroke(1.5.dp.toPx(), pathEffect = dash))
@@ -262,8 +289,7 @@ private fun Cell(player: String, card: String, holds: Boolean?, confidence: Doub
         Text(
             text,
             color = when {
-                holds == true -> if (dark) Color.Black else Color.White
-                holds == false -> colors.onSurfaceVariant
+                holds == false -> onSolution ?: colors.onSurfaceVariant
                 confidence != null -> uncertain
                 else -> colors.outline
             },
@@ -274,12 +300,12 @@ private fun Cell(player: String, card: String, holds: Boolean?, confidence: Doub
 }
 
 @Composable
-private fun SuggestScreen(game: Game, knowledge: Knowledge, onSave: (Suggestion) -> Unit) {
-    var suggester by rememberSaveable { mutableStateOf<Int?>(null) }
-    var picks by rememberSaveable { mutableStateOf(listOf<String?>(null, null, null)) }
-    var answered by rememberSaveable { mutableStateOf(false) }
-    var disprover by rememberSaveable { mutableStateOf<Int?>(null) } // null once answered means nobody
-    var shown by rememberSaveable { mutableStateOf<String?>(null) }
+private fun SuggestScreen(game: Game, knowledge: Knowledge, initial: Suggestion? = null, onSave: (Suggestion) -> Unit) {
+    var suggester by rememberSaveable { mutableStateOf(initial?.suggester) }
+    var picks by rememberSaveable { mutableStateOf(initial?.cards ?: listOf<String?>(null, null, null)) }
+    var answered by rememberSaveable { mutableStateOf(initial != null) }
+    var disprover by rememberSaveable { mutableStateOf(initial?.disprover) } // null once answered means nobody
+    var shown by rememberSaveable { mutableStateOf(initial?.shown) }
 
     val from = suggester
     val cards = picks.filterNotNull()
@@ -300,7 +326,7 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, onSave: (Suggestion)
         }
         game.cardSet.categories.forEachIndexed { i, (title, options) ->
             Section(title.dropLast(1), CATEGORY_ICONS[i]) {
-                Chips(options, { it == picks[i] }, { labelled(game, knowledge, it) }) { card ->
+                CardChips(game, knowledge, options, picks[i]) { card ->
                     if (shown == picks[i]) shown = null
                     picks = picks.toMutableList().also { it[i] = card }
                 }
@@ -332,15 +358,48 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, onSave: (Suggestion)
 }
 
 @Composable
-private fun HistoryScreen(game: Game, knowledge: Knowledge, onDelete: (Int) -> Unit) {
+private fun HistoryScreen(game: Game, knowledge: Knowledge, onChange: (Game) -> Unit) {
     var deleting by rememberSaveable { mutableStateOf<Int?>(null) }
+    var editing by rememberSaveable { mutableStateOf<Int?>(null) }
+    val listState = rememberLazyListState()
 
-    if (game.suggestions.isEmpty()) Text("No suggestions yet.", Modifier.padding(16.dp))
-    LazyColumn {
+    editing?.let { index ->
+        BackHandler { editing = null }
+        // Leaves out the old version, so its own claims don't show up as already known.
+        val others = remember(game, index) { Knowledge(game.without(index)) }
+        Column {
+            Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Edit #${index + 1}", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                TextButton({ editing = null }) { Text("Cancel") }
+            }
+            SuggestScreen(game, others, game.suggestions[index]) { new ->
+                onChange(game.copy(suggestions = game.suggestions.toMutableList().also { it[index] = new }))
+                editing = null
+            }
+        }
+        return
+    }
+
+    LazyColumn(state = listState) {
+        item {
+            Text(
+                if (game.suggestions.isEmpty()) "No suggestions yet." else "Tap a suggestion to change it.",
+                Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         itemsIndexed(game.suggestions.asReversed()) { reversed, s ->
             val index = game.suggestions.lastIndex - reversed
+            val suspect = index + 1 in knowledge.suspects
             ListItem(
-                overlineContent = { Text("${index + 1}. ${if (s.suggester == ME) "You" else game.players[s.suggester]} suggested") },
+                modifier = Modifier.clickable(onClickLabel = "Edit") { editing = index },
+                colors = if (suspect) {
+                    val text = MaterialTheme.colorScheme.onErrorContainer
+                    ListItemDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        headlineColor = text, overlineColor = text, supportingColor = text, trailingIconColor = text,
+                    )
+                } else ListItemDefaults.colors(),
+                overlineContent = { Text("${if (suspect) "Check this: " else ""}#${index + 1} ${if (s.suggester == ME) "You" else game.players[s.suggester]} suggested") },
                 headlineContent = {
                     Column { s.cards.map { labelled(game, knowledge, it) }.forEach { Text(it, Modifier.speakStar(it)) } }
                 },
@@ -355,8 +414,8 @@ private fun HistoryScreen(game: Game, knowledge: Knowledge, onDelete: (Int) -> U
         }
     }
     deleting?.let { index ->
-        Confirm("Delete suggestion ${index + 1}?", "Everything worked out from it is recalculated.", "Delete", { deleting = null }) {
-            onDelete(index)
+        Confirm("Delete suggestion #${index + 1}?", "Everything worked out from it is recalculated.", "Delete", { deleting = null }) {
+            onChange(game.without(index))
         }
     }
 }
@@ -449,6 +508,63 @@ private fun Heading(text: String, icon: Int? = null, style: TextStyle = Material
     }
 }
 
+/** Known cards are yellow with a badge for the holder; the solution is green. */
+@Composable
+private fun CardChips(game: Game, knowledge: Knowledge, cards: List<String>, picked: String?, onClick: (String) -> Unit) {
+    val badges = remember(game.players) { badges(game.players) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        cards.forEach { card ->
+            val solved = card in knowledge.solution
+            val holder = knowledge.holder(card).takeIf { !solved }
+            val fact = known(game, knowledge, card)
+            val fill = if (solved) solutionColor() else Color(0xFFFFDF6B)
+            val text = if (solved) onSolutionColor() else Color.Black
+            FilterChip(
+                selected = card == picked,
+                onClick = { onClick(card) },
+                label = {
+                    Text(
+                        if (solved) "$card ★" else card,
+                        Modifier.semantics { if (fact != null) contentDescription = fact },
+                        fontWeight = if (fact != null) FontWeight.Bold else null,
+                    )
+                },
+                trailingIcon = holder?.let {
+                    {
+                        Text(
+                            badges[it],
+                            Modifier.background(Color.Black.copy(alpha = 0.12f), CircleShape)
+                                .defaultMinSize(minWidth = 20.dp).padding(horizontal = 5.dp, vertical = 2.dp).clearAndSetSemantics {},
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                },
+                colors = if (fact == null) chipColors() else FilterChipDefaults.filterChipColors(
+                    containerColor = fill, labelColor = text, iconColor = text,
+                    selectedContainerColor = if (solved) fill else Color(0xFFFFC107), selectedLabelColor = text, selectedTrailingIconColor = text,
+                ),
+                border = chipBorder(card == picked),
+            )
+        }
+    }
+}
+
+/** Selected chips are solid: the default tint vanishes in a monochrome system theme. */
+@Composable
+private fun chipColors() = MaterialTheme.colorScheme.run {
+    FilterChipDefaults.filterChipColors(
+        selectedContainerColor = inverseSurface, selectedLabelColor = inverseOnSurface, selectedLeadingIconColor = inverseOnSurface,
+    )
+}
+
+/** Known cards keep their color when picked, so the outline is what marks them. */
+@Composable
+private fun chipBorder(selected: Boolean) = FilterChipDefaults.filterChipBorder(
+    enabled = true, selected = selected,
+    selectedBorderColor = MaterialTheme.colorScheme.onSurface, selectedBorderWidth = 3.dp,
+)
+
 @Composable
 private fun <T> Chips(
     options: List<T>,
@@ -460,8 +576,10 @@ private fun <T> Chips(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach {
             FilterChip(
-                selected(it), { onClick(it) }, { Text(label(it), Modifier.speakStar(label(it))) },
+                selected(it), { onClick(it) }, { Text(label(it)) },
                 leadingIcon = icon?.let { icon -> { Icon(painterResource(icon(it)), null, Modifier.size(FilterChipDefaults.IconSize)) } },
+                colors = chipColors(),
+                border = chipBorder(selected(it)),
             )
         }
     }

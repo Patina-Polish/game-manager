@@ -47,13 +47,53 @@ class TrackerUiTest {
 
         rule.onNodeWithText("Suggest").performClick()
         rule.onNodeWithText("Already known", substring = true).assertDoesNotExist()
-        listOf("Chef White ★", "Rope · yours", "Hall").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        listOf("Chef White ★", "Rope", "Hall").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
         rule.onNodeWithText("Already known: Chef White is the solution, Rope is yours").assertExists()
-        rule.onNodeWithText("Dagger · Ann").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Rope is yours").assertExists()
+        rule.onNodeWithContentDescription("Ann has Dagger").performScrollTo().performClick()
         rule.onNodeWithText("Already known: Chef White is the solution, Ann has Dagger").assertExists()
 
         rule.onNodeWithText("History").performClick()
         rule.onNodeWithText("Dagger · Ann", substring = true).assertExists()
         rule.onNodeWithText("Rope · yours", substring = true).assertExists()
+    }
+
+    @Test
+    fun contradictionIsNamedAndFixedByEditing() {
+        val wrong = Suggestion(ME, listOf("Miss Scarlett", "Dagger", "Hall"), 2, "Hall") // Ann passed
+        val later = Suggestion(2, listOf("Miss Scarlett", "Dagger", "Hall"), 1)
+        var game by mutableStateOf<Game?>(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope"), listOf(wrong, later)))
+        rule.setContent { TrackerApp(game) { game = it } }
+        rule.onNodeWithText("Ann disproved #2, but can't have", substring = true).assertExists()
+
+        rule.onNodeWithText("History").performClick()
+        rule.onNodeWithText("#1 You suggested", substring = true).performClick()
+        rule.onNodeWithText("Edit #1").assertExists()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithText("#1 You suggested", substring = true).performClick()
+        rule.onAllNodesWithText("Ann").onLast().performScrollTo().performClick()
+        rule.onNodeWithText("Save").assertIsNotEnabled() // the shown card belonged to Bob
+        rule.onAllNodesWithText("Hall", substring = true).onLast().performScrollTo().performClick()
+        rule.onNodeWithText("Save").performClick()
+
+        rule.runOnIdle { assertEquals(listOf(wrong.copy(disprover = 1), later), game!!.suggestions) }
+        rule.onNodeWithText("disproved #2", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Edit #1").assertDoesNotExist()
+    }
+
+    @Test
+    fun deductionIsAnnouncedAfterSaving() {
+        var game by mutableStateOf<Game?>(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope", "Hall")))
+        rule.setContent { TrackerApp(game) { game = it } }
+        rule.onNodeWithText("Suggest").performClick()
+        listOf("Ann", "Miss Scarlett", "Rope", "Hall").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        rule.onAllNodesWithText("Bob").onLast().performScrollTo().performClick()
+        rule.onNodeWithText("Save").performClick()
+
+        rule.onNodeWithText("Worked out:\nBob has Miss Scarlett").assertExists()
+        rule.onNodeWithContentDescription("Bob, Miss Scarlett: certain, holds it").assertExists()
+        // Moving on clears it, so it can't cover the next Save.
+        rule.onNodeWithText("Suggest").performClick()
+        rule.onNodeWithText("Worked out", substring = true).assertDoesNotExist()
     }
 }

@@ -7,10 +7,11 @@ Status: approved 2026-12-26.
 ## Design
 
 - **Known card:** one in my hand, one whose holder is certain, or one that is certainly the solution.
-- **Suggest:** known cards are labelled while picking, whoever is guessing ("Rope · yours", "Dagger · Ann", "Wrench ★"). They stay selectable, since naming your own card can be a bluff. An "Already known" line appears above Save once a known card is picked.
-- **History:** the same labels on every guess, using what is known now, so older guesses gain labels.
-- **Grid cells:** holds = solid green ✓; doesn't hold = filled gray ✗; unknown = empty with a faint dot; may have shown = dashed amber %.
-- **Grid rows:** the solution's row is highlighted; a card with a known holder is dimmed and crossed out; open cards look normal.
+- **Suggest:** cards with a known holder are solid yellow while picking, whoever is guessing, with a small badge for the holder ("Me" or the shortest distinct initials), since the holder decides how far around the table a guess travels. The solution is green with ★. Picked cards and players have a thick outline and, unless known, a solid contrasting fill. They stay selectable, since naming your own card can be a bluff. An "Already known" line with full names appears above Save once a known card is picked.
+- **History:** full labels ("Rope · yours", "Dagger · Ann", "Wrench ★") on every guess, using what is known now, so older guesses gain labels.
+- **Grid cells:** has it = ○ circle; doesn't = ✗; unknown = faint dot; may have shown = dashed amber %.
+- **Grid rows:** the solution's row is solid green; a card with a known holder has its name dimmed and crossed out; open cards look normal. Green only ever means "this is the solution" (a green ✓ for holders read as "pick this").
+- **New deductions:** saving or editing a guess shows a message listing holders and solution cards it let us work out, but not cards simply shown to me. It stays until dismissed or the tab changes.
 
 Symbols and spoken descriptions carry every state, so nothing relies on color alone.
 
