@@ -39,7 +39,9 @@ class Deals(
     private val lastCard = this.disproofs.map { (_, shown) -> cards.last { it in shown } }
 
     private val counts: Map<String, Map<Int, Long>>
-    private val total: Long
+
+    /** How many deals fit. */
+    val total: Long
 
     /** The ways to finish from each position, before placing each card. */
     private val finishes: List<Map<State, Long>>

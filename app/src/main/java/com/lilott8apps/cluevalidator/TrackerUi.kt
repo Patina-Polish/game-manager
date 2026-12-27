@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +63,7 @@ private const val MAX_CARDS = 15
 private enum class Tab(val title: String, val icon: Int) {
     GRID("Grid", R.drawable.ic_grid),
     SUGGEST("Suggest", R.drawable.ic_suggest),
+    ACCUSE("Accuse", R.drawable.ic_accuse),
     HISTORY("History", R.drawable.ic_history),
 }
 
@@ -391,6 +393,7 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
                         tabStates.removeState(Tab.SUGGEST)
                         tab = Tab.GRID
                     }
+                    Tab.ACCUSE -> AccuseScreen(game, knowledge)
                     Tab.HISTORY -> HistoryScreen(game, knowledge, ::update)
                 }
             }
@@ -404,6 +407,9 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
 @Composable
 private fun GridScreen(game: Game, knowledge: Knowledge) {
     val colors = MaterialTheme.colorScheme
+    // A player, or SOLUTION, and the card to explain.
+    var asked by rememberSaveable { mutableStateOf<Pair<Int, String>?>(null) }
+    asked?.let { (place, card) -> Why(game, knowledge, place, card) { asked = null } }
     Column {
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
             Spacer(Modifier.weight(2.2f))
@@ -431,7 +437,7 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
                     Row(look, verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             if (status is CardStatus.Solution) "★${status.question} $card" else card,
-                            Modifier.weight(2.2f).padding(horizontal = 4.dp).semantics {
+                            Modifier.weight(2.2f).clickable(onClickLabel = "Explain") { asked = SOLUTION to card }.padding(horizontal = 4.dp).semantics {
                                 if (solved) contentDescription = "$card, solution"
                                 if (status is CardStatus.Solution && status.doubtful) contentDescription = "$card, in doubt, may be the solution"
                                 if (ruledOut) contentDescription = "$card, not the solution"
@@ -441,9 +447,9 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
                             fontWeight = if (solved) FontWeight.Bold else null,
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        SolutionChance(card, knowledge.solutionChance(card), Modifier.weight(1f))
+                        SolutionChance(card, knowledge.solutionChance(card), Modifier.weight(1f)) { asked = SOLUTION to card }
                         game.players.forEachIndexed { i, name ->
-                            Cell(name, card, knowledge.holds(i, card), knowledge.chance(i, card), knowledge.isDoubtful(i, card), onSolution, Modifier.weight(1f))
+                            Cell(name, card, knowledge.holds(i, card), knowledge.chance(i, card), knowledge.isDoubtful(i, card), onSolution, Modifier.weight(1f)) { asked = i to card }
                         }
                     }
                 }
@@ -453,7 +459,7 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
         val anyDoubt = game.cardSet.categories.any { (_, cards) -> cards.any { card -> game.players.indices.any { knowledge.isDoubtful(it, card) } } }
         Text(
             (if (anyDoubt) "? in doubt, rests on a guess to check\n" else "") +
-                "○ has it   ✗ doesn't   · unknown   dashed % = chance they have it\n★ column = chance it's the solution\n★ green row = solution   crossed-out name = not the solution",
+                "○ has it   ✗ doesn't   · unknown   dashed % = chance they have it\n★ column = chance it's the solution\n★ green row = solution   crossed-out name = not the solution\nTap any mark or card to see why.",
             Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium,
         )
     }
@@ -461,12 +467,16 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
 
 /** Empty once the card is settled, since its name then says so. */
 @Composable
-private fun SolutionChance(card: String, chance: Double?, modifier: Modifier) {
+private fun SolutionChance(card: String, chance: Double?, modifier: Modifier, onClick: () -> Unit) {
     if (chance == null) return Spacer(modifier)
     val (text, description) =
-        if (chance == 0.0) "✗" to "can't be the solution" else percent(chance).let { it to "$it chance of being the solution" }
+        if (chance == 0.0) "✗" to "can't be the solution" else share(chance).let { it to "$it chance of being the solution" }
     Text(
-        text, modifier.clearAndSetSemantics { contentDescription = "$card: $description" },
+        text,
+        modifier.clickable(onClick = onClick).clearAndSetSemantics {
+            contentDescription = "$card: $description"
+            onClick("Explain") { onClick(); true }
+        },
         textAlign = TextAlign.Center, maxLines = 1, style = MaterialTheme.typography.labelLarge,
     )
 }
@@ -481,7 +491,7 @@ private fun onSolutionColor() = if (isSystemInDarkTheme()) Color.Black else Colo
 
 /** The holder is circled; chances are dashed and a different color. [onSolution] is the ✗ color in the solution's row, which is already filled. */
 @Composable
-private fun Cell(player: String, card: String, holds: Boolean?, chance: Double?, doubtful: Boolean, onSolution: Color?, modifier: Modifier) {
+private fun Cell(player: String, card: String, holds: Boolean?, chance: Double?, doubtful: Boolean, onSolution: Color?, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(6.dp)
     val uncertain = if (isSystemInDarkTheme()) Color(0xFFFFB74D) else Color(0xFF8A5000)
@@ -490,7 +500,7 @@ private fun Cell(player: String, card: String, holds: Boolean?, chance: Double?,
     val (text, description) = when {
         holds == true -> question to "$certainty, holds it" // inside the circle
         holds == false -> "✗$question" to "$certainty, does not hold it"
-        chance != null -> percent(chance) to "uncertain, ${percent(chance)}"
+        chance != null -> share(chance) to "uncertain, ${share(chance)}"
         else -> "·" to "unknown"
     }
     val look = when {
@@ -505,8 +515,11 @@ private fun Cell(player: String, card: String, holds: Boolean?, chance: Double?,
         else -> Modifier
     }
     Box(
-        modifier.height(32.dp).padding(2.dp).then(look)
-            .clearAndSetSemantics { contentDescription = "$player, $card: $description" },
+        modifier.height(32.dp).clickable(onClick = onClick).padding(2.dp).then(look)
+            .clearAndSetSemantics {
+                contentDescription = "$player, $card: $description"
+                onClick("Explain") { onClick(); true }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -522,6 +535,97 @@ private fun Cell(player: String, card: String, holds: Boolean?, chance: Double?,
         )
     }
 }
+
+/** Explains a mark. [place]: a player, or [SOLUTION] for the card itself. */
+@Composable
+private fun Why(game: Game, knowledge: Knowledge, place: Int, card: String, onDismiss: () -> Unit) {
+    val explanation = if (place == SOLUTION) knowledge.explainSolution(card) else knowledge.explain(place, card)
+    val doubtful = if (place == SOLUTION) knowledge.status(card).doubtful else knowledge.isDoubtful(place, card)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(explanation.verdict) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+                if (doubtful) Text("In doubt: it rests on a guess to check.", color = MaterialTheme.colorScheme.error)
+                Text(explanation.reason)
+                if (explanation.entries.isNotEmpty() || explanation.hand) {
+                    HorizontalDivider()
+                    Text("Based on", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                    if (explanation.hand) Text("Your own cards")
+                    explanation.entries.forEach { number ->
+                        val entry = knowledge.entries[number - 1]
+                        val s = entry.suggestion
+                        val passed = s.passers(game.players.size).joinToString { game.players[it] }
+                        Text(
+                            "#$number ${if (s.suggester == ME) "You" else game.players[s.suggester]} suggested ${s.cards.joinToString()}. " +
+                                "${describe(game, entry)}." + if (passed.isEmpty()) "" else " Passed: $passed.",
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text("Close") } },
+    )
+}
+
+/** What I could accuse now, and how close the others may be. */
+@Composable
+private fun AccuseScreen(game: Game, knowledge: Knowledge) {
+    if (knowledge.conflict) {
+        Text("Fix the contradiction first.", Modifier.padding(16.dp))
+        return
+    }
+    val best by produceState<Accusation?>(null, game) {
+        value = withContext(Dispatchers.Default) { bestAccusation(game, knowledge) }
+    }
+    // Filled in one player at a time, since each takes a while.
+    val others by produceState(mapOf<Int, Double>(), game) {
+        value = emptyMap()
+        for (player in game.players.indices - ME) {
+            withContext(Dispatchers.Default) { opponentChance(game, knowledge, player) }?.let { value = value + (player to it) }
+        }
+    }
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+        Section("Best accusation") {
+            val found = best
+            if (found == null) Text("Working it out…")
+            else {
+                found.cards.forEachIndexed { i, card ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(CATEGORY_ICONS[i]), null)
+                        Text(card, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+                Text(if (found.chance == 1.0) "Certain. Make your accusation!" else "${odds(found.chance)} likely to be right")
+            }
+        }
+        Section("How close is everyone?") {
+            Text(
+                "The chance each player would be right if they accused now. For the others it's a rough estimate that assumes " +
+                    "they noticed everything, so they probably know less.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            game.players.forEachIndexed { i, name ->
+                val chance = if (i == ME) best?.chance else others[i]
+                val text = when {
+                    chance == null -> "…"
+                    i == ME && chance == 1.0 -> "Certain"
+                    i == ME -> odds(chance)
+                    else -> "About ${odds(chance).lowercase()}"
+                }
+                Column(Modifier.clearAndSetSemantics { contentDescription = "$name: ${if (chance == null) "working it out" else text}" }) {
+                    Row {
+                        Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(text)
+                    }
+                    LinearProgressIndicator({ chance?.toFloat() ?: 0f }, Modifier.fillMaxWidth().padding(top = 4.dp))
+                }
+            }
+        }
+    }
+}
+
+private fun odds(chance: Double) = if (chance < 0.01) "Under 1%" else share(chance)
 
 /** Enters a new suggestion, or changes the one with this [number]; [knowledge] then leaves out the old version. */
 @Composable
@@ -716,9 +820,6 @@ private fun Modifier.speakFact(game: Game, knowledge: Knowledge, card: String): 
     val fact = fact(game, knowledge, card) ?: return this
     return semantics { contentDescription = if (knowledge.status(card).doubtful) "In doubt: $fact" else fact }
 }
-
-/** Never 0% or 100%, which would look certain. */
-private fun percent(chance: Double) = "${(chance * 100).roundToInt().coerceIn(1, 99)}%"
 
 /** Scrolling content with its main button pinned below. */
 @Composable

@@ -218,6 +218,32 @@ class TrackerUiTest {
     }
 
     @Test
+    fun marksAreExplainedWhenTapped() {
+        val seen = Suggestion(ME, listOf("Miss Scarlett", "Dagger", "Hall"), 2, "Dagger")
+        rule.setContent { TrackerApp(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope"), listOf(seen))) {} }
+        rule.onNodeWithContentDescription("Ann, Dagger: certain, does not hold it").performClick()
+        rule.onNodeWithText("Ann doesn't have Dagger").assertExists()
+        rule.onNodeWithText("Ann passed on #1.").assertExists()
+        rule.onNodeWithText("#1 You suggested Miss Scarlett, Dagger, Hall.", substring = true).assertExists()
+        rule.onNodeWithText("Close").performClick()
+        rule.onNodeWithContentDescription("Dagger, not the solution").performClick()
+        rule.onNodeWithText("Bob has Dagger. Bob showed it to you in #1.").assertExists()
+    }
+
+    @Test
+    fun accuseShowsTheSolutionAndEveryonesChances() {
+        val hand = setOf("Rope", "Hall", "Study", "Kitchen", "Library", "Lounge")
+        val nobody = Suggestion(ME, listOf("Miss Scarlett", "Dagger", "Ballroom"), null)
+        rule.setContent { TrackerApp(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), hand, listOf(nobody), sizes = listOf(6, 6, 6))) {} }
+        rule.onNodeWithText("Accuse").performClick()
+        rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription("Bob: About", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // Worked out separately, so it may come later.
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("Certain. Make your accusation!").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Miss Scarlett").assertExists()
+        rule.onNodeWithContentDescription("Me: Certain").assertExists()
+    }
+
+    @Test
     fun ownCardsAreNotOfferedAsShown() {
         rule.setContent { TrackerApp(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope", "Hall", "Dagger", "Chef White"))) {} }
         rule.onNodeWithText("Suggest").performClick()

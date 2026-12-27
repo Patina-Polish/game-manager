@@ -345,6 +345,42 @@ class KnowledgeTest {
         assertEquals(Knowledge(game(evidence)).solutionChance("Dagger")!!, k.solutionChance("Dagger")!!, 1e-9)
     }
 
+    @Test fun marksAreExplained() {
+        val k = Knowledge(
+            game(
+                Suggestion(ann, cards, cat), // Bob passed
+                Suggestion(ME, listOf("Mayor Green", "Rope", "Library"), cat, "Library"), // Ann and Bob passed
+                Suggestion(bob, listOf("Miss Scarlett", "Study", "Dagger"), ann), // Cat passed, and the Study is mine
+            ),
+        )
+        assertEquals(Explanation("You have Study", "It's in your hand.", hand = true), k.explain(ME, "Study"))
+        assertEquals(Explanation("Bob doesn't have Rope", "Bob passed on #1.", listOf(1)), k.explain(bob, "Rope"))
+        assertEquals(Explanation("Cat has Library", "Cat showed it to you in #2.", listOf(2)), k.explain(cat, "Library"))
+        assertEquals("You have it.", k.explain(cat, "Study").reason)
+        assertEquals("Library isn't the solution", k.explainSolution("Library").verdict)
+        assertEquals("Cat has Library. Cat showed it to you in #2.", k.explainSolution("Library").reason)
+
+        val maybe = k.explain(ann, "Dagger")
+        assertEquals("Ann may have Dagger", maybe.verdict)
+        assertEquals(listOf(3), maybe.entries)
+        assertTrue(maybe.reason, maybe.reason.endsWith("It may be the card shown in #3."))
+        assertTrue(k.explainSolution("Wrench").reason.contains("% of the deals"))
+    }
+
+    @Test fun deductionsAreExplained() {
+        val narrowed = Knowledge(game(Suggestion(ann, cards, bob), hand = setOf("Library", "Rope")))
+        assertEquals(
+            Explanation("Bob has Chef White", "Bob disproved #1, but can't have Rope or Library.", listOf(1), hand = true),
+            narrowed.explain(bob, "Chef White"),
+        )
+        val solved = Knowledge(game(Suggestion(ME, cards, null)))
+        assertEquals(Explanation("Rope is the solution", "Nobody can have it.", listOf(1), hand = true), solved.explainSolution("Rope"))
+        // Only counting shows this: Bob's one card is the one he showed me.
+        val counted = Knowledge(game(Suggestion(ME, cards, bob, "Rope"), hand = setOf("Study")).copy(sizes = listOf(1, 8, 1, 8)))
+        assertEquals("Bob doesn't have Kitchen", counted.explain(bob, "Kitchen").verdict)
+        assertTrue(counted.explain(bob, "Kitchen").reason.startsWith("No other way"))
+    }
+
     @Test fun nextSuggesterFollowsTheLastInTurnOrder() {
         assertEquals(ME, game().nextSuggester)
         assertEquals(cat, game(Suggestion(ME, cards, null), Suggestion(bob, cards, null)).nextSuggester)
