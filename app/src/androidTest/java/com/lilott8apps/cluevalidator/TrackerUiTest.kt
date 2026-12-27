@@ -19,7 +19,8 @@ class TrackerUiTest {
         rule.setContent { TrackerApp(game) { game = it } }
 
         rule.onNodeWithText("Suggest").performClick()
-        rule.onNodeWithText("Ann").performClick()
+        rule.onNodeWithText("Me").assertIsSelected() // starts the turn order
+        rule.onAllNodesWithText("Ann").onFirst().performClick()
         listOf("Miss Scarlett", "Dagger", "Hall").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
 
         // Back returns to the grid; the draft is still there afterwards.
@@ -35,6 +36,7 @@ class TrackerUiTest {
         }
         rule.onNodeWithText("Suggest").performClick()
         rule.onNodeWithText("Hall").assertIsNotSelected()
+        rule.onAllNodesWithText("Bob").onFirst().assertIsSelected() // after Ann
     }
 
     @Test
@@ -86,7 +88,8 @@ class TrackerUiTest {
         var game by mutableStateOf<Game?>(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope", "Hall")))
         rule.setContent { TrackerApp(game) { game = it } }
         rule.onNodeWithText("Suggest").performClick()
-        listOf("Ann", "Miss Scarlett", "Rope", "Hall").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        rule.onAllNodesWithText("Ann").onFirst().performClick()
+        listOf("Miss Scarlett", "Rope", "Hall").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
         rule.onAllNodesWithText("Bob").onLast().performScrollTo().performClick()
         rule.onNodeWithText("Save").performClick()
 
@@ -120,23 +123,32 @@ class TrackerUiTest {
     }
 
     @Test
-    fun setupAsksWhoWasDealtFirstOnlyWhenUneven() {
+    fun setupTakesCardCountsOrWhoWasDealtFirst() {
         var game by mutableStateOf<Game?>(null)
         rule.setContent { TrackerApp(game) { game = it } }
-        rule.onNodeWithText("Player 2").performTextInput("Ann")
-        rule.onNodeWithText("Player 3").performTextInput("Bob")
-        rule.onNodeWithText("Who was dealt the first card?").assertDoesNotExist() // six each
+        rule.onAllNodesWithText("Player 2").onFirst().performTextInput("Ann")
+        rule.onAllNodesWithText("Player 3").onFirst().performTextInput("Bob")
+        rule.onNodeWithText("Use who was dealt first").assertDoesNotExist() // six each
 
         rule.onNodeWithText("Add player").performScrollTo().performClick()
         rule.onAllNodesWithText("Player 4").onFirst().performScrollTo().performTextInput("Cat")
-        listOf("Rope", "Hall", "Study", "Kitchen").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
-        rule.onNodeWithText("Start").assertIsEnabled() // four or five
-        rule.onAllNodesWithText("Me").onLast().performScrollTo().performClick()
-        rule.onNodeWithText("You should have 5 cards.").assertExists()
+        listOf("Rope", "Hall", "Study", "Kitchen", "Library").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        rule.onNodeWithText("Give out 2 more cards under Cards per player.").assertExists()
+        listOf("Me", "Cat").forEach { rule.onNodeWithContentDescription("More cards for $it").performScrollTo().performClick() }
+        rule.onNodeWithText("Start").assertIsEnabled()
+
+        rule.onNodeWithText("Use who was dealt first").performScrollTo().performClick()
         rule.onNodeWithText("Start").assertIsNotEnabled()
-        rule.onNodeWithText("Library").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("More cards for Me").assertIsNotEnabled()
+        rule.onAllNodes(hasText("Bob") and isSelectable()).onFirst().performScrollTo().performClick()
+        rule.onNodeWithText("You should have 4 cards.").assertExists()
+
+        rule.onNodeWithText("Use who was dealt first").performScrollTo().performClick()
         rule.onNodeWithText("Start").performClick()
-        rule.runOnIdle { assertEquals(ME, game!!.firstDealt) }
+        rule.runOnIdle {
+            assertEquals(listOf(5, 4, 4, 5), game!!.sizes)
+            assertEquals(null, game!!.firstDealt)
+        }
     }
 
     @Test
@@ -159,7 +171,11 @@ class TrackerUiTest {
 
         edit()
         rule.onAllNodesWithText("Remove").assertCountEquals(1) // Ann is in a guess
-        rule.onNodeWithContentDescription("Move player 3 up").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Reorder player 3").performScrollTo().performTouchInput {
+            down(center)
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(0f, -height / 6f)) }
+            up()
+        }
         listOf("Lounge", "Wrench").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
         rule.onNodeWithText("Save").performClick()
         rule.runOnIdle {
@@ -174,7 +190,8 @@ class TrackerUiTest {
         var game by mutableStateOf<Game?>(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope")))
         rule.setContent { TrackerApp(game) { game = it } }
         rule.onNodeWithText("Suggest").performClick()
-        listOf("Ann", "Miss Scarlett", "Rope", "Hall").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        rule.onAllNodesWithText("Ann").onFirst().performClick()
+        listOf("Miss Scarlett", "Rope", "Hall").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
         rule.onNodeWithText("This doesn't fit", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Nobody").performScrollTo().performClick()
         rule.onNodeWithText("This doesn't fit: You must have Rope (your hand), but can't (this guess).").assertExists()

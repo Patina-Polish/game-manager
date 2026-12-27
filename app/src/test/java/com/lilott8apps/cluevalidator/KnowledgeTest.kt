@@ -345,16 +345,33 @@ class KnowledgeTest {
         assertEquals(Knowledge(game(evidence)).solutionChance("Dagger")!!, k.solutionChance("Dagger")!!, 1e-9)
     }
 
+    @Test fun nextSuggesterFollowsTheLastInTurnOrder() {
+        assertEquals(ME, game().nextSuggester)
+        assertEquals(cat, game(Suggestion(ME, cards, null), Suggestion(bob, cards, null)).nextSuggester)
+        assertEquals(ME, game(Suggestion(cat, cards, null)).nextSuggester)
+    }
+
+    @Test fun exactHandSizesReplaceTheEvenDeal() {
+        val hand = setOf("Rope", "Hall", "Study", "Library")
+        val guess = Suggestion(ann, listOf("Chef White", "Dagger", "Kitchen"), bob)
+        fun chance(bobs: Int) = Knowledge(game(guess, hand = hand).copy(sizes = listOf(4, 12 - bobs, bobs, 2))).chance(bob, "Dagger")!!
+        assertTrue(chance(9) > chance(2))
+        // Bob's only card is one he showed me, so he has nothing else.
+        val k = Knowledge(game(Suggestion(ME, cards - "Library", bob, "Chef White"), hand = hand - "Rope").copy(sizes = listOf(3, 7, 1, 7)))
+        assertEquals(false, k.holds(bob, "Kitchen"))
+    }
+
     @Test fun suggestionsFollowTheirPlayersToNewSeats() {
         val old = game(Suggestion(ann, cards, cat), Suggestion(ME, cards, bob, "Rope"), Suggestion(cat, cards, null))
         // Cat moves ahead of Ann, Bob is renamed and Dan joins.
-        val new = old.reseat(listOf("Me", "Cat", "Ann", "Rob", "Dan"), listOf(ME, cat, ann, bob, null), setOf("Hall"), 1)
+        val new = old.reseat(listOf("Me", "Cat", "Ann", "Rob", "Dan"), listOf(ME, cat, ann, bob, null), setOf("Hall"), 1, listOf(1, 5, 4, 4, 4))
         assertEquals(
             listOf(Suggestion(2, cards, 1), Suggestion(ME, cards, 3, "Rope"), Suggestion(1, cards, null)),
             new.suggestions,
         )
         assertEquals(setOf("Hall"), new.hand)
         assertEquals(1, new.firstDealt)
+        assertEquals(listOf(1, 5, 4, 4, 4), new.sizes)
         assertTrue(old.mentions(cat))
         assertFalse(game(Suggestion(ann, cards, null)).mentions(bob))
     }

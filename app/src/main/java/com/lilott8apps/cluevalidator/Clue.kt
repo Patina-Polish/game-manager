@@ -31,15 +31,22 @@ data class Suggestion(val suggester: Int, val cards: List<String>, val disprover
     private companion object { const val serialVersionUID = 1L }
 }
 
-/** [players] are in seat (turn) order. [firstDealt] got the first card, or null if nobody remembers. */
+/**
+ * [players] are in seat (turn) order. [sizes] is how many cards each has; if null, [firstDealt] got the first card of an
+ * even deal, or nobody remembers who did.
+ */
 data class Game(
     val cardSet: CardSet,
     val players: List<String>,
     val hand: Set<String>,
     val suggestions: List<Suggestion> = emptyList(),
     val firstDealt: Int? = null, // missing in older saves
+    val sizes: List<Int>? = null, // missing in older saves
 ) : Serializable {
     operator fun plus(s: Suggestion) = copy(suggestions = suggestions + s)
+
+    /** Whose turn it probably is: the player after the last one to suggest, or me at the start. */
+    val nextSuggester get() = suggestions.lastOrNull()?.let { (it.suggester + 1) % players.size } ?: ME
 
     /** Suggestions are numbered from 1, the way people see them. */
     fun with(number: Int, s: Suggestion) = copy(suggestions = suggestions.mapIndexed { i, old -> if (i + 1 == number) s else old })
@@ -49,10 +56,10 @@ data class Game(
     fun mentions(player: Int) = suggestions.any { it.suggester == player || it.disprover == player }
 
     /** Corrects the setup. [seats]: each new player's old index, or null if they are new. Suggestions follow their players. */
-    fun reseat(players: List<String>, seats: List<Int?>, hand: Set<String>, firstDealt: Int?): Game {
+    fun reseat(players: List<String>, seats: List<Int?>, hand: Set<String>, firstDealt: Int?, sizes: List<Int>?): Game {
         fun moved(old: Int) = seats.indexOf(old).also { require(it >= 0) { "Player $old is in a suggestion" } }
         return copy(
-            players = players, hand = hand, firstDealt = firstDealt,
+            players = players, hand = hand, firstDealt = firstDealt, sizes = sizes,
             suggestions = suggestions.map { it.copy(suggester = moved(it.suggester), disprover = it.disprover?.let(::moved)) },
         )
     }
@@ -61,7 +68,7 @@ data class Game(
 }
 
 /** The solution is set aside and everything else is dealt out. */
-private const val DEALT = 18
+const val DEALT = 18
 
 /** Every possible number of cards per player: whoever is dealt first, and those after them, get the extras. */
 fun handSizes(players: Int, firstDealt: Int?): List<List<Int>> =
@@ -111,7 +118,7 @@ class Knowledge(private val game: Game) {
         else Deals(
             categories.map { it.second },
             // A hand that fits no even deal can only come from an older save, so don't hold it against the entries.
-            handSizes(players.count(), game.firstDealt).filter { it[ME] == game.hand.size },
+            (game.sizes?.let(::listOf) ?: handSizes(players.count(), game.firstDealt)).filter { it[ME] == game.hand.size },
             categories.flatMap { (_, cards) -> cards.map { it to places(it, cards) } }.toMap(),
             game.suggestions.mapNotNull { s ->
                 if (s.disprover == null || s.shown != null) null else s.disprover to s.cards.filter { rule(s.disprover, it) != false }.toSet()

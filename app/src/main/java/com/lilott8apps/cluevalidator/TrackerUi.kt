@@ -3,12 +3,14 @@ package com.lilott8apps.cluevalidator
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -23,9 +25,16 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -34,10 +43,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
+import java.io.Serializable
 import kotlin.math.roundToInt
 
 private const val MAX_PLAYERS = 6
+
+/** The most [Deals] can count for one player. */
+private const val MAX_CARDS = 15
 
 private enum class Tab(val title: String, val icon: Int) {
     GRID("Grid", R.drawable.ic_grid),
@@ -59,23 +73,42 @@ fun TrackerApp(game: Game?, onChange: (Game?) -> Unit) {
     if (game == null) SetupScreen(onSave = onChange) else GameScreen(game, onChange)
 }
 
+/** A player being set up. [key] stays the same when they move. [old]: their index in the game being corrected, if any. */
+private data class Seat(val key: Int, val name: String, val old: Int?, val cards: Int) : Serializable
+
 /** Starts a game, or corrects the setup of [old]. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (Game) -> Unit) {
     var cardSet by rememberSaveable { mutableStateOf(old?.cardSet ?: CardSet.CLASSIC) }
-    // Each name with the player's index in the old game, if they were in it.
-    var others by rememberSaveable {
-        mutableStateOf(old?.players?.mapIndexed { i, name -> name to i as Int? }?.drop(1) ?: listOf("" to null, "" to null))
+    // The first is always me.
+    var seats by rememberSaveable {
+        val names = old?.players ?: listOf("Me", "", "")
+        mutableStateOf(names.mapIndexed { i, name ->
+            val cards = old?.sizes?.get(i) ?: old?.hand?.size?.takeIf { i == ME } ?: (DEALT / names.size)
+            Seat(i, name, i.takeIf { old != null }, cards)
+        })
     }
     var hand by rememberSaveable { mutableStateOf(old?.hand.orEmpty().toList()) }
-    var firstDealt by rememberSaveable { mutableStateOf(old?.firstDealt) }
+    var knowsFirst by rememberSaveable { mutableStateOf(old?.firstDealt != null) }
+    var firstKey by rememberSaveable { mutableStateOf(old?.firstDealt) }
 
-    val players = listOf("Me") + others.map { it.first.trim() }
+    val players = seats.map { it.name.trim() }
+    val labels = players.mapIndexed { i, name -> name.ifEmpty { "Player ${i + 1}" } }
     val namesOk = players.none { it.isEmpty() } && players.distinctBy { it.lowercase() }.size == players.size
-    val uneven = handSizes(players.size, null).size > 1
-    val first = firstDealt.takeIf { uneven }
-    val expected = handSizes(players.size, first).map { it[ME] }.distinct().sorted()
+    val uneven = DEALT % players.size != 0
+    val byFirst = uneven && knowsFirst
+    val first = seats.indexOfFirst { it.key == firstKey }.takeIf { byFirst && it >= 0 }
+    val sizes = seats.map { it.cards }.takeIf { !byFirst }
+    // How many cards each player may have.
+    val possible = (sizes?.let(::listOf) ?: handSizes(players.size, first))
+        .let { all -> players.indices.map { p -> all.map { it[p] }.distinct().sorted() } }
+    val undealt = if (sizes == null) 0 else DEALT - sizes.sum()
+
+    /** Adding or removing a player changes how the cards are shared out. */
+    fun resize(new: List<Seat>) {
+        seats = new.map { it.copy(cards = DEALT / new.size) }
+    }
 
     Scaffold(
         topBar = {
@@ -87,18 +120,21 @@ private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (G
     ) { padding ->
         Form(
             action = if (old == null) "Start" else "Save",
-            enabled = namesOk && hand.size in expected,
+            enabled = namesOk && undealt == 0 && (!byFirst || first != null) && hand.size in possible[ME],
             onAction = {
                 onSave(
-                    old?.reseat(players, listOf(ME) + others.map { it.second }, hand.toSet(), first)
-                        ?: Game(cardSet, players, hand.toSet(), firstDealt = first),
+                    old?.reseat(players, seats.map { it.old }, hand.toSet(), first, sizes)
+                        ?: Game(cardSet, players, hand.toSet(), firstDealt = first, sizes = sizes),
                 )
             },
             modifier = Modifier.padding(padding).consumeWindowInsets(padding).imePadding(),
             hint = when {
                 !namesOk -> "Give every player a different name."
+                byFirst && first == null -> "Choose who was dealt the first card."
+                undealt > 0 -> "Give out $undealt more ${if (undealt == 1) "card" else "cards"} under Cards per player."
+                undealt < 0 -> "Cards per player adds up to ${-undealt} too many."
                 hand.isEmpty() -> "Select the cards in your hand."
-                hand.size !in expected -> "You should have ${either(expected.map { "$it" })} cards."
+                hand.size !in possible[ME] -> "You should have ${either(possible[ME].map { "$it" })} cards."
                 else -> null
             },
         ) {
@@ -109,36 +145,38 @@ private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (G
                 }
             }
             Section("Other players, in turn order after you") {
-                others.forEachIndexed { i, (name, seat) ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = name,
-                            onValueChange = { new -> others = others.toMutableList().also { it[i] = new to seat } },
-                            label = { Text("Player ${i + 2}") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (i > 0) {
-                            IconButton({
-                                others = others.toMutableList().also { it.add(i - 1, it.removeAt(i)) }
-                                // others[i] is player i + 1
-                                firstDealt = when (firstDealt) { i -> i + 1; i + 1 -> i; else -> firstDealt }
-                            }) { Text("↑", Modifier.semantics { contentDescription = "Move player ${i + 2} up" }) }
-                        }
-                        if (others.size > 1 && (seat == null || old?.mentions(seat) != true)) {
-                            TextButton({ others = others.filterIndexed { j, _ -> j != i }; firstDealt = null }) { Text("Remove") }
-                        }
-                    }
-                }
-                if (old != null && others.any { (_, seat) -> seat != null && old.mentions(seat) }) {
+                Text("Drag the handles to change the order.", style = MaterialTheme.typography.bodySmall)
+                SeatRows(
+                    seats,
+                    canRemove = { seats.size > 2 && (it.old == null || old?.mentions(it.old) != true) },
+                    onRemove = { gone -> resize(seats.filter { it.key != gone.key }) },
+                    onChange = { seats = it },
+                    current = { seats },
+                )
+                if (old != null && seats.drop(1).any { it.old != null && old.mentions(it.old) }) {
                     Text("Players who are in a guess can't be removed.", style = MaterialTheme.typography.bodySmall)
                 }
-                if (players.size < MAX_PLAYERS) TextButton({ others = others + ("" to null) }) { Text("Add player") }
+                if (seats.size < MAX_PLAYERS) {
+                    TextButton({ resize(seats + Seat(seats.maxOf { it.key } + 1, "", null, 0)) }) { Text("Add player") }
+                }
             }
-            if (uneven) {
-                Section("Who was dealt the first card?") {
-                    Chips(players.indices + null, { it == firstDealt }, { if (it == null) "Not sure" else players[it].ifEmpty { "Player ${it + 1}" } }) {
-                        firstDealt = it
+            Section("Cards per player") {
+                if (uneven) {
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(knowsFirst, role = Role.Checkbox) { knowsFirst = it }.padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(knowsFirst, null)
+                        Text("Use who was dealt first")
+                    }
+                    if (knowsFirst) {
+                        Chips(players.indices.toList(), { it == first }, { labels[it] }) { firstKey = seats[it].key }
+                    }
+                }
+                seats.forEachIndexed { i, seat ->
+                    CardCount(labels[i], possible[i], enabled = !byFirst) { new ->
+                        seats = seats.map { if (it.key == seat.key) it.copy(cards = new) else it }
                     }
                 }
             }
@@ -148,6 +186,93 @@ private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (G
                     Chips(cards, { it in hand }, { it }) { hand = if (it in hand) hand - it else hand + it }
                 }
             }
+        }
+    }
+}
+
+/** Name fields for everyone but me, dragged by their handles. [current]: the latest seats, which a drag outlives. */
+@Composable
+private fun SeatRows(
+    seats: List<Seat>, canRemove: (Seat) -> Boolean, onRemove: (Seat) -> Unit, onChange: (List<Seat>) -> Unit, current: () -> List<Seat>,
+) {
+    var dragged by remember { mutableStateOf<Int?>(null) }
+    var offset by remember { mutableFloatStateOf(0f) }
+    var step by remember { mutableIntStateOf(0) } // from one row to the next
+    val gap = 8.dp
+    val density = LocalDensity.current
+
+    /** Swaps with the row above (-1) or below (1), unless there is none. */
+    fun move(key: Int, by: Int): Boolean {
+        val now = current()
+        val from = now.indexOfFirst { it.key == key }
+        val to = from + by
+        if (from < 1 || to !in 1..now.lastIndex) return false
+        onChange(now.toMutableList().also { it.add(to, it.removeAt(from)) })
+        return true
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+        seats.drop(1).forEachIndexed { i, seat ->
+            key(seat.key) {
+                val isDragged = dragged == seat.key
+                Row(
+                    Modifier.zIndex(if (isDragged) 1f else 0f).graphicsLayer { translationY = if (isDragged) offset else 0f },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(48.dp)
+                            .pointerInput(seat.key) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { dragged = seat.key; offset = 0f },
+                                    onDragEnd = { dragged = null },
+                                    onDragCancel = { dragged = null },
+                                ) { change, dy ->
+                                    change.consume()
+                                    offset += dy
+                                    while (step > 0 && offset > step / 2 && move(seat.key, 1)) offset -= step
+                                    while (step > 0 && offset < -step / 2 && move(seat.key, -1)) offset += step
+                                }
+                            }
+                            .semantics {
+                                contentDescription = "Reorder player ${i + 2}"
+                                customActions = listOf(
+                                    CustomAccessibilityAction("Move up") { move(seat.key, -1) },
+                                    CustomAccessibilityAction("Move down") { move(seat.key, 1) },
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(painterResource(R.drawable.ic_drag_handle), null) }
+                    OutlinedTextField(
+                        value = seat.name,
+                        onValueChange = { new -> onChange(current().map { if (it.key == seat.key) it.copy(name = new) else it }) },
+                        label = { Text("Player ${i + 2}") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).onSizeChanged { step = it.height + with(density) { gap.roundToPx() } },
+                    )
+                    if (canRemove(seat)) TextButton({ onRemove(seat) }) { Text("Remove") }
+                }
+            }
+        }
+    }
+}
+
+/** [possible] has one count, unless it isn't known. */
+@Composable
+private fun CardCount(name: String, possible: List<Int>, enabled: Boolean, onChange: (Int) -> Unit) {
+    val count = possible.first()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        IconButton({ onChange(count - 1) }, enabled = enabled && count > 1) {
+            Text("−", Modifier.semantics { contentDescription = "Fewer cards for $name" }, style = MaterialTheme.typography.titleLarge)
+        }
+        Text(
+            either(possible.map { "$it" }),
+            Modifier.widthIn(min = 32.dp).semantics { contentDescription = "$name has ${either(possible.map { "$it" })} cards" },
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+            textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium,
+        )
+        IconButton({ onChange(count + 1) }, enabled = enabled && count < MAX_CARDS) {
+            Text("+", Modifier.semantics { contentDescription = "More cards for $name" }, style = MaterialTheme.typography.titleLarge)
         }
     }
 }
@@ -380,7 +505,9 @@ private fun Cell(player: String, card: String, holds: Boolean?, chance: Double?,
 /** Enters a new suggestion, or changes the one with this [number]; [knowledge] then leaves out the old version. */
 @Composable
 private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null, onSave: (Suggestion) -> Unit) {
-    var draft by rememberSaveable { mutableStateOf(if (number == null) Draft() else Draft(game.suggestions[number - 1])) }
+    var entered by rememberSaveable { mutableStateOf(if (number == null) Draft() else Draft(game.suggestions[number - 1])) }
+    // Until something is entered, whose turn it is follows any change to the history.
+    val draft = if (entered.suggester == null) entered.suggestedBy(game.nextSuggester) else entered
     val suggestion = draft.suggestion(game.hand)
     val showable = draft.showable(game.hand)
 
@@ -404,11 +531,11 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null,
         },
     ) {
         Section("Who suggested?") {
-            Chips(game.players.indices.toList(), { it == draft.suggester }, { game.players[it] }) { draft = draft.suggestedBy(it) }
+            Chips(game.players.indices.toList(), { it == draft.suggester }, { game.players[it] }) { entered = draft.suggestedBy(it) }
         }
         game.cardSet.categories.forEachIndexed { i, (title, options) ->
             Section(title.dropLast(1), CATEGORY_ICONS[i]) {
-                CardChips(game, knowledge, options, draft.picks[i]) { draft = draft.pick(i, it) }
+                CardChips(game, knowledge, options, draft.picks[i]) { entered = draft.pick(i, it) }
             }
         }
         draft.suggester?.let { from ->
@@ -417,7 +544,7 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null,
                     game.players.indices.filter { it != from } + null,
                     { draft.answered && it == draft.disprover },
                     { if (it == null) "Nobody" else game.players[it] },
-                ) { draft = draft.disprovedBy(it) }
+                ) { entered = draft.disprovedBy(it) }
                 if (draft.answered) {
                     val passed = Suggestion(from, draft.cards, draft.disprover).passers(game.players.size)
                     if (passed.isNotEmpty()) Text("Passed: " + passed.joinToString { game.players[it] })
@@ -426,7 +553,7 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null,
         }
         if (showable.isNotEmpty()) {
             Section("Which card did you see?") {
-                Chips(showable, { it == draft.shown }, { it }) { draft = draft.saw(it) }
+                Chips(showable, { it == draft.shown }, { it }) { entered = draft.saw(it) }
             }
         }
     }
