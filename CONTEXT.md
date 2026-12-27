@@ -15,4 +15,6 @@ The words this project uses for what a game's entries tell us.
 - **Accusation**: naming the whole solution. Its chance is the share of deals in which all three cards are right.
 - **Explanation**: why a mark on the grid says what it does, with the suggestions it rests on.
 - **Entry**: a numbered suggestion together with what it tells us.
+- **Mark**: what the grid says about one player and one card: they have it, they don't, or it is open, perhaps with a chance. During a contradiction, what holds without the suspects is still certain.
+- **Setup**: a new game being set up, or corrections to one. It may not start while it has a **problem**.
 - **Draft**: a suggestion still being entered, new or edited. It may be saved even if it contradicts the other entries, since one of those may be the mistake.

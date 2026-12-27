@@ -52,13 +52,7 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.Serializable
 import kotlin.math.roundToInt
-
-private const val MAX_PLAYERS = 6
-
-/** The most [Deals] can count for one player. */
-private const val MAX_CARDS = 15
 
 private enum class Tab(val title: String, val icon: Int) {
     GRID("Grid", R.drawable.ic_grid),
@@ -95,42 +89,12 @@ private enum class Accent(private val light: Color, private val dark: Color) {
 /** Same order as [CardSet.categories]. */
 private val CATEGORY_ACCENTS = listOf(Accent.PINK, Accent.VIOLET, Accent.CYAN)
 
-/** A player being set up. [key] stays the same when they move. [old]: their index in the game being corrected, if any. */
-private data class Seat(val key: Int, val name: String, val old: Int?, val cards: Int) : Serializable
-
 /** Starts a game, or corrects the setup of [old]. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (Game) -> Unit) {
-    var cardSet by rememberSaveable { mutableStateOf(old?.cardSet ?: CardSet.CLASSIC) }
-    // The first is always me.
-    var seats by rememberSaveable {
-        val names = old?.players ?: listOf("Me", "", "")
-        mutableStateOf(names.mapIndexed { i, name ->
-            val cards = old?.sizes?.get(i) ?: old?.hand?.size?.takeIf { i == ME } ?: (DEALT / names.size)
-            Seat(i, name, i.takeIf { old != null }, cards)
-        })
-    }
-    var hand by rememberSaveable { mutableStateOf(old?.hand.orEmpty().toList()) }
-    var knowsFirst by rememberSaveable { mutableStateOf(old?.firstDealt != null) }
-    var firstKey by rememberSaveable { mutableStateOf(old?.firstDealt) }
-
-    val players = seats.map { it.name.trim() }
-    val labels = players.mapIndexed { i, name -> name.ifEmpty { "Player ${i + 1}" } }
-    val namesOk = players.none { it.isEmpty() } && players.distinctBy { it.lowercase() }.size == players.size
-    val uneven = DEALT % players.size != 0
-    val byFirst = uneven && knowsFirst
-    val first = seats.indexOfFirst { it.key == firstKey }.takeIf { byFirst && it >= 0 }
-    val sizes = seats.map { it.cards }.takeIf { !byFirst }
-    // How many cards each player may have.
-    val possible = (sizes?.let(::listOf) ?: handSizes(players.size, first))
-        .let { all -> players.indices.map { p -> all.map { it[p] }.distinct().sorted() } }
-    val undealt = if (sizes == null) 0 else DEALT - sizes.sum()
-
-    /** Adding or removing a player changes how the cards are shared out. */
-    fun resize(new: List<Seat>) {
-        seats = new.map { it.copy(cards = DEALT / new.size) }
-    }
+    var setup by rememberSaveable { mutableStateOf(if (old == null) Setup() else Setup(old)) }
+    val game = setup.game()
 
     Scaffold(
         topBar = {
@@ -142,99 +106,68 @@ private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (G
     ) { padding ->
         Form(
             action = if (old == null) "Start" else "Save",
-            enabled = namesOk && undealt == 0 && (!byFirst || first != null) && hand.size in possible[ME],
-            onAction = {
-                onSave(
-                    old?.reseat(players, seats.map { it.old }, hand.toSet(), first, sizes)
-                        ?: Game(cardSet, players, hand.toSet(), firstDealt = first, sizes = sizes),
-                )
-            },
+            enabled = game != null,
+            onAction = { onSave(game!!) },
             modifier = Modifier.padding(padding).consumeWindowInsets(padding).imePadding(),
-            hint = when {
-                !namesOk -> "Give every player a different name."
-                byFirst && first == null -> "Choose who was dealt the first card."
-                undealt > 0 -> "Give out $undealt more ${if (undealt == 1) "card" else "cards"} under Cards per player."
-                undealt < 0 -> "Cards per player adds up to ${-undealt} too many."
-                hand.isEmpty() -> "Select the cards in your hand."
-                hand.size !in possible[ME] -> "You should have ${either(possible[ME].map { "$it" })} cards."
-                else -> null
-            },
+            hint = setup.problem,
         ) {
             if (old == null) Section("Card set", accent = Accent.VIOLET) {
-                Chips(CardSet.entries, { it == cardSet }, { it.title }, { it.icon }, Accent.VIOLET) {
-                    if (it != cardSet) hand = emptyList()
-                    cardSet = it
-                }
+                Chips(CardSet.entries, { it == setup.cardSet }, { it.title }, { it.icon }, Accent.VIOLET) { setup = setup.using(it) }
             }
             Section("Other players, in turn order after you", accent = Accent.BLUE) {
                 Text("Drag the handles to change the order.", style = MaterialTheme.typography.bodySmall)
-                SeatRows(
-                    seats,
-                    canRemove = { seats.size > 2 && (it.old == null || old?.mentions(it.old) != true) },
-                    onRemove = { gone -> resize(seats.filter { it.key != gone.key }) },
-                    onChange = { seats = it },
-                    current = { seats },
-                )
-                if (old != null && seats.drop(1).any { it.old != null && old.mentions(it.old) }) {
-                    Text("Players who are in a guess can't be removed.", style = MaterialTheme.typography.bodySmall)
-                }
-                if (seats.size < MAX_PLAYERS) {
-                    TextButton({ resize(seats + Seat(seats.maxOf { it.key } + 1, "", null, 0)) }) { Text("Add player") }
-                }
+                SeatRows(setup, current = { setup }) { setup = it }
+                if (setup.anyInAGuess) Text("Players who are in a guess can't be removed.", style = MaterialTheme.typography.bodySmall)
+                if (setup.canAdd) TextButton({ setup = setup.added() }) { Text("Add player") }
             }
             Section("Cards per player", accent = Accent.CYAN) {
-                if (uneven) {
+                if (setup.uneven) {
                     Row(
-                        Modifier.fillMaxWidth().toggleable(knowsFirst, role = Role.Checkbox) { knowsFirst = it }.padding(vertical = 8.dp),
+                        Modifier.fillMaxWidth().toggleable(setup.knowsFirst, role = Role.Checkbox) { setup = setup.knowingFirst(it) }
+                            .padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Checkbox(knowsFirst, null)
+                        Checkbox(setup.knowsFirst, null)
                         Text("Use who was dealt first")
                     }
-                    if (knowsFirst) {
-                        Chips(players.indices.toList(), { it == first }, { labels[it] }, accent = Accent.CYAN) { firstKey = seats[it].key }
+                    if (setup.knowsFirst) {
+                        Chips(setup.seats.indices.toList(), { it == setup.first }, { setup.labels[it] }, accent = Accent.CYAN) {
+                            setup = setup.dealtFirst(it)
+                        }
                     }
                 }
-                seats.forEachIndexed { i, seat ->
-                    CardCount(labels[i], possible[i], enabled = !byFirst) { new ->
-                        seats = seats.map { if (it.key == seat.key) it.copy(cards = new) else it }
-                    }
+                setup.seats.forEachIndexed { i, seat ->
+                    CardCount(setup.labels[i], setup.possible[i], enabled = !setup.byFirst) { setup = setup.counted(seat.key, it) }
                 }
             }
-            Section("Your cards (${hand.size})", accent = Accent.PINK) {
-                cardSet.categories.forEachIndexed { i, (title, cards) ->
+            Section("Your cards (${setup.hand.size})", accent = Accent.PINK) {
+                setup.cardSet.categories.forEachIndexed { i, (title, cards) ->
                     Heading(title, CATEGORY_ICONS[i], MaterialTheme.typography.labelLarge, CATEGORY_ACCENTS[i])
-                    Chips(cards, { it in hand }, { it }, accent = CATEGORY_ACCENTS[i]) { hand = if (it in hand) hand - it else hand + it }
+                    Chips(cards, { it in setup.hand }, { it }, accent = CATEGORY_ACCENTS[i]) { setup = setup.toggled(it) }
                 }
             }
         }
     }
 }
 
-/** Name fields for everyone but me, dragged by their handles. [current]: the latest seats, which a drag outlives. */
+/** Name fields for everyone but me, dragged by their handles. [current]: the latest setup, which a drag outlives. */
 @Composable
-private fun SeatRows(
-    seats: List<Seat>, canRemove: (Seat) -> Boolean, onRemove: (Seat) -> Unit, onChange: (List<Seat>) -> Unit, current: () -> List<Seat>,
-) {
+private fun SeatRows(setup: Setup, current: () -> Setup, onChange: (Setup) -> Unit) {
     var dragged by remember { mutableStateOf<Int?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
     var step by remember { mutableIntStateOf(0) } // from one row to the next
     val gap = 8.dp
     val density = LocalDensity.current
 
-    /** Swaps with the row above (-1) or below (1), unless there is none. */
+    /** Whether there was anywhere to move. */
     fun move(key: Int, by: Int): Boolean {
-        val now = current()
-        val from = now.indexOfFirst { it.key == key }
-        val to = from + by
-        if (from < 1 || to !in 1..now.lastIndex) return false
-        onChange(now.toMutableList().also { it.add(to, it.removeAt(from)) })
-        return true
+        val new = current().moved(key, by)
+        return (new != current()).also { if (it) onChange(new) }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-        seats.drop(1).forEachIndexed { i, seat ->
+        setup.seats.drop(1).forEachIndexed { i, seat ->
             key(seat.key) {
                 val isDragged = dragged == seat.key
                 Row(
@@ -267,12 +200,12 @@ private fun SeatRows(
                     ) { Icon(painterResource(R.drawable.ic_drag_handle), null) }
                     OutlinedTextField(
                         value = seat.name,
-                        onValueChange = { new -> onChange(current().map { if (it.key == seat.key) it.copy(name = new) else it }) },
+                        onValueChange = { onChange(current().named(seat.key, it)) },
                         label = { Text("Player ${i + 2}") },
                         singleLine = true,
                         modifier = Modifier.weight(1f).onSizeChanged { step = it.height + with(density) { gap.roundToPx() } },
                     )
-                    if (canRemove(seat)) TextButton({ onRemove(seat) }) { Text("Remove") }
+                    if (setup.canRemove(seat)) TextButton({ onChange(setup.removed(seat)) }) { Text("Remove") }
                 }
             }
         }
@@ -409,7 +342,7 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
     val colors = MaterialTheme.colorScheme
     // A player, or SOLUTION, and the card to explain.
     var asked by rememberSaveable { mutableStateOf<Pair<Int, String>?>(null) }
-    asked?.let { (place, card) -> Why(game, knowledge, place, card) { asked = null } }
+    asked?.let { (place, card) -> Why(knowledge, place, card) { asked = null } }
     Column {
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
             Spacer(Modifier.weight(2.2f))
@@ -447,16 +380,16 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
                             fontWeight = if (solved) FontWeight.Bold else null,
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        SolutionChance(card, knowledge.solutionChance(card), Modifier.weight(1f)) { asked = SOLUTION to card }
+                        SolutionChance(card, (status as? CardStatus.Open)?.chance, Modifier.weight(1f)) { asked = SOLUTION to card }
                         game.players.forEachIndexed { i, name ->
-                            Cell(name, card, knowledge.holds(i, card), knowledge.chance(i, card), knowledge.isDoubtful(i, card), onSolution, Modifier.weight(1f)) { asked = i to card }
+                            Cell(name, card, knowledge.mark(i, card), onSolution, Modifier.weight(1f)) { asked = i to card }
                         }
                     }
                 }
             }
         }
         HorizontalDivider()
-        val anyDoubt = game.cardSet.categories.any { (_, cards) -> cards.any { card -> game.players.indices.any { knowledge.isDoubtful(it, card) } } }
+        val anyDoubt = game.cardSet.categories.any { (_, cards) -> cards.any { card -> game.players.indices.any { knowledge.mark(it, card).doubtful } } }
         Text(
             (if (anyDoubt) "? in doubt, rests on a guess to check\n" else "") +
                 "○ has it   ✗ doesn't   · unknown   dashed % = chance they have it\n★ column = chance it's the solution\n★ green row = solution   crossed-out name = not the solution\nTap any mark or card to see why.",
@@ -491,7 +424,8 @@ private fun onSolutionColor() = if (isSystemInDarkTheme()) Color.Black else Colo
 
 /** The holder is circled; chances are dashed and a different color. [onSolution] is the ✗ color in the solution's row, which is already filled. */
 @Composable
-private fun Cell(player: String, card: String, holds: Boolean?, chance: Double?, doubtful: Boolean, onSolution: Color?, modifier: Modifier, onClick: () -> Unit) {
+private fun Cell(player: String, card: String, mark: Mark, onSolution: Color?, modifier: Modifier, onClick: () -> Unit) {
+    val (holds, doubtful, chance) = mark
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(6.dp)
     val uncertain = if (isSystemInDarkTheme()) Color(0xFFFFB74D) else Color(0xFF8A5000)
@@ -538,29 +472,20 @@ private fun Cell(player: String, card: String, holds: Boolean?, chance: Double?,
 
 /** Explains a mark. [place]: a player, or [SOLUTION] for the card itself. */
 @Composable
-private fun Why(game: Game, knowledge: Knowledge, place: Int, card: String, onDismiss: () -> Unit) {
+private fun Why(knowledge: Knowledge, place: Int, card: String, onDismiss: () -> Unit) {
     val explanation = if (place == SOLUTION) knowledge.explainSolution(card) else knowledge.explain(place, card)
-    val doubtful = if (place == SOLUTION) knowledge.status(card).doubtful else knowledge.isDoubtful(place, card)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(explanation.verdict) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                if (doubtful) Text("In doubt: it rests on a guess to check.", color = MaterialTheme.colorScheme.error)
+                if (explanation.doubtful) Text("In doubt: it rests on a guess to check.", color = MaterialTheme.colorScheme.error)
                 Text(explanation.reason)
                 if (explanation.entries.isNotEmpty() || explanation.hand) {
                     HorizontalDivider()
                     Text("Based on", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                     if (explanation.hand) Text("Your own cards")
-                    explanation.entries.forEach { number ->
-                        val entry = knowledge.entries[number - 1]
-                        val s = entry.suggestion
-                        val passed = s.passers(game.players.size).joinToString { game.players[it] }
-                        Text(
-                            "#$number ${if (s.suggester == ME) "You" else game.players[s.suggester]} suggested ${s.cards.joinToString()}. " +
-                                "${describe(game, entry)}." + if (passed.isEmpty()) "" else " Passed: $passed.",
-                        )
-                    }
+                    explanation.entries.forEach { Text(knowledge.evidence(it)) }
                 }
             }
         },
@@ -576,13 +501,13 @@ private fun AccuseScreen(game: Game, knowledge: Knowledge) {
         return
     }
     val best by produceState<Accusation?>(null, game) {
-        value = withContext(Dispatchers.Default) { bestAccusation(game, knowledge) }
+        value = withContext(Dispatchers.Default) { bestAccusation(knowledge) }
     }
     // Filled in one player at a time, since each takes a while.
     val others by produceState(mapOf<Int, Double>(), game) {
         value = emptyMap()
         for (player in game.players.indices - ME) {
-            withContext(Dispatchers.Default) { opponentChance(game, knowledge, player) }?.let { value = value + (player to it) }
+            withContext(Dispatchers.Default) { opponentChance(knowledge, player) }?.let { value = value + (player to it) }
         }
     }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
@@ -625,8 +550,6 @@ private fun AccuseScreen(game: Game, knowledge: Knowledge) {
     }
 }
 
-private fun odds(chance: Double) = if (chance < 0.01) "Under 1%" else share(chance)
-
 /** Enters a new suggestion, or changes the one with this [number]; [knowledge] then leaves out the old version. */
 @Composable
 private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null, onSave: (Suggestion) -> Unit) {
@@ -639,15 +562,15 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null,
     // Only a warning: the mistake may be in an earlier entry. The banner covers entries that already clash.
     val clash = remember(game, knowledge, suggestion) {
         if (suggestion == null || knowledge.conflict) null
-        else Knowledge(if (number == null) game + suggestion else game.with(number, suggestion)).contradiction
-            ?.replace(Regex("#${number ?: (game.suggestions.size + 1)}\\b"), "this guess")
+        else if (number == null) Knowledge(game + suggestion, unsaved = game.suggestions.size + 1).contradiction
+        else Knowledge(game.with(number, suggestion), unsaved = number).contradiction
     }
 
     Form(
         action = "Save",
         enabled = suggestion != null,
         onAction = { onSave(suggestion!!) },
-        hint = draft.cards.filter { !knowledge.status(it).doubtful }.mapNotNull { fact(game, knowledge, it) }
+        hint = draft.cards.filter { !knowledge.status(it).doubtful }.mapNotNull(knowledge::fact)
             .takeIf { it.isNotEmpty() }?.joinToString(prefix = "Already known: "),
         warning = when {
             clash != null -> "This doesn't fit: $clash"
@@ -660,11 +583,11 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null,
         }
         game.cardSet.categories.forEachIndexed { i, (title, options) ->
             Section(title.dropLast(1), CATEGORY_ICONS[i]) {
-                CardChips(game, knowledge, options, draft.picks[i]) { entered = draft.pick(i, it) }
+                CardChips(knowledge, options, draft.picks[i]) { entered = draft.pick(i, it) }
             }
         }
         if (number == null && draft.suggester == ME) {
-            Recommendations(game, knowledge, draft) { cards -> entered = cards.foldIndexed(draft) { i, new, card -> new.pick(i, card) } }
+            Recommendations(knowledge, draft) { cards -> entered = cards.foldIndexed(draft) { i, new, card -> new.pick(i, card) } }
         }
         draft.suggester?.let { from ->
             Section("Who disproved it?") {
@@ -674,8 +597,7 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null,
                     { if (it == null) "Nobody" else game.players[it] },
                 ) { entered = draft.disprovedBy(it) }
                 if (draft.answered) {
-                    val passed = Suggestion(from, draft.cards, draft.disprover).passers(game.players.size)
-                    if (passed.isNotEmpty()) Text("Passed: " + passed.joinToString { game.players[it] })
+                    game.passed(Suggestion(from, draft.cards, draft.disprover))?.let { Text(it) }
                 }
             }
         }
@@ -691,9 +613,9 @@ private const val RECOMMENDED = 3
 
 /** The guesses that should tell me most, in the picked room if there is one. */
 @Composable
-private fun Recommendations(game: Game, knowledge: Knowledge, draft: Draft, onPick: (List<String>) -> Unit) {
-    val all by produceState<List<Recommendation>?>(null, game) {
-        value = withContext(Dispatchers.Default) { recommend(game, knowledge) }
+private fun Recommendations(knowledge: Knowledge, draft: Draft, onPick: (List<String>) -> Unit) {
+    val all by produceState<List<Recommendation>?>(null, knowledge) {
+        value = withContext(Dispatchers.Default) { recommend(knowledge) }
     }
     val room = draft.picks.last()
     val best = all?.filter { (room == null || it.cards.last() == room) && it.gain >= 0.005 }?.take(RECOMMENDED)
@@ -764,11 +686,11 @@ private fun HistoryScreen(game: Game, knowledge: Knowledge, onChange: (Game) -> 
                         headlineColor = text, overlineColor = text, supportingColor = text, trailingIconColor = text,
                     )
                 } else ListItemDefaults.colors(),
-                overlineContent = { Text("${if (suspect) "Check this: " else ""}#$number ${if (s.suggester == ME) "You" else game.players[s.suggester]} suggested") },
+                overlineContent = { Text("${if (suspect) "Check this: " else ""}${game.title(entry)}") },
                 headlineContent = {
-                    Column { s.cards.forEach { Text(labelled(game, knowledge, it), Modifier.speakFact(game, knowledge, it)) } }
+                    Column { s.cards.forEach { Text(knowledge.labelled(it), Modifier.speakFact(knowledge, it)) } }
                 },
-                supportingContent = { Text(describe(game, entry)) },
+                supportingContent = { Text(game.describe(entry)) },
                 trailingContent = {
                     IconButton({ deleting = number }) {
                         Icon(painterResource(R.drawable.ic_delete), "Delete suggestion $number")
@@ -785,40 +707,10 @@ private fun HistoryScreen(game: Game, knowledge: Knowledge, onChange: (Game) -> 
     }
 }
 
-private fun describe(game: Game, entry: Entry): String {
-    val name = entry.suggestion.disprover?.let { game.players[it] }
-    fun certainty(doubtful: Boolean) = if (doubtful) "In doubt" else "Certain"
-    return when (val outcome = entry.outcome) {
-        Outcome.Undisproved -> "Nobody disproved it"
-        Outcome.Mine -> "You disproved it"
-        is Outcome.Shown -> "${certainty(outcome.doubtful)}: $name showed you ${outcome.card}"
-        is Outcome.Maybe -> "Uncertain: $name showed ${either(outcome.cards)}"
-        is Outcome.Holds -> listOf(false to outcome.certain, true to outcome.doubtful).filter { it.second.isNotEmpty() }
-            .joinToString(". ", "$name disproved it. ") { (doubtful, cards) -> "${certainty(doubtful)}: $name holds ${cards.joinToString(" and ")}" }
-        Outcome.Impossible -> "$name disproved it, but cannot hold any of these cards"
-    }
-}
-
-private val CardStatus.question get() = if (doubtful) "?" else ""
-
-/** What follows about a card, as a sentence, or null if it is still open. */
-private fun fact(game: Game, knowledge: Knowledge, card: String): String? = when (val status = knowledge.status(card)) {
-    is CardStatus.Solution -> "$card is the solution"
-    is CardStatus.Held -> if (status.by == ME) "$card is yours" else "${game.players[status.by]} has $card"
-    CardStatus.Open -> null
-}
-
-/** The card's name, tagged with what follows about it. */
-private fun labelled(game: Game, knowledge: Knowledge, card: String): String = when (val status = knowledge.status(card)) {
-    is CardStatus.Solution -> "$card ★${status.question}"
-    is CardStatus.Held -> "$card · ${if (status.by == ME) "yours" else game.players[status.by]}${status.question}"
-    CardStatus.Open -> card
-}
-
 /** Screen readers get the whole sentence instead of the marks. */
-private fun Modifier.speakFact(game: Game, knowledge: Knowledge, card: String): Modifier {
-    val fact = fact(game, knowledge, card) ?: return this
-    return semantics { contentDescription = if (knowledge.status(card).doubtful) "In doubt: $fact" else fact }
+private fun Modifier.speakFact(knowledge: Knowledge, card: String): Modifier {
+    val fact = knowledge.spokenFact(card) ?: return this
+    return semantics { contentDescription = fact }
 }
 
 /** Scrolling content with its main button pinned below. */
@@ -877,13 +769,14 @@ private fun Heading(text: String, icon: Int? = null, style: TextStyle = Material
 
 /** Known cards are yellow with a badge for the holder; the solution is green. Cards in doubt get a "?" and no color. */
 @Composable
-private fun CardChips(game: Game, knowledge: Knowledge, cards: List<String>, picked: String?, onClick: (String) -> Unit) {
-    val badges = remember(game.players) { badges(game.players) }
+private fun CardChips(knowledge: Knowledge, cards: List<String>, picked: String?, onClick: (String) -> Unit) {
+    val players = knowledge.game.players
+    val badges = remember(players) { badges(players) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         cards.forEach { card ->
             val status = knowledge.status(card)
             val solved = status is CardStatus.Solution
-            val certain = status != CardStatus.Open && !status.doubtful
+            val certain = status !is CardStatus.Open && !status.doubtful
             val fill = if (solved) solutionColor() else Color(0xFFFFDF6B)
             val text = if (solved) onSolutionColor() else Color.Black
             FilterChip(
@@ -892,7 +785,7 @@ private fun CardChips(game: Game, knowledge: Knowledge, cards: List<String>, pic
                 label = {
                     Text(
                         if (solved) "$card ★${status.question}" else card,
-                        Modifier.speakFact(game, knowledge, card),
+                        Modifier.speakFact(knowledge, card),
                         fontWeight = if (certain) FontWeight.Bold else null,
                     )
                 },

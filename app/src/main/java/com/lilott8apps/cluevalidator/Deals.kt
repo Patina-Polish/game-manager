@@ -5,6 +5,15 @@ import kotlin.random.Random
 /** Where a card can be, besides with a player (0, 1...). */
 const val SOLUTION = -1
 
+/** The most cards [Deals] can count for one player. */
+const val MAX_CARDS = 15
+
+/** One way the cards could lie. [places]: where each of [cards] is, a player or [SOLUTION], in the same order. */
+class Deal(private val cards: List<String>, val places: IntArray) {
+    /** The cards a player has, or with [SOLUTION] the solution. */
+    fun at(place: Int): List<String> = cards.filterIndexed { i, _ -> places[i] == place }
+}
+
 /**
  * Counts every deal that fits, exactly.
  *
@@ -12,7 +21,7 @@ const val SOLUTION = -1
  * themselves.
  *
  * @param categories exactly one card of each is the solution.
- * @param handSizes the possible numbers of cards per player, each at most 15, or empty if unknown.
+ * @param handSizes the possible numbers of cards per player, each at most [MAX_CARDS], or empty if unknown.
  * @param places where each card may be.
  * @param disproofs a player and the cards of which they have at least one.
  */
@@ -108,15 +117,15 @@ class Deals(
         return State(room, solved, met)
     }
 
-    /** Deals picked at random, each equally likely: where every card is, in the order of the categories. Needs [any]. */
-    fun sample(count: Int, random: Random): List<IntArray> = List(count) {
+    /** Deals picked at random, each equally likely. Needs [any]. */
+    fun sample(count: Int, random: Random): List<Deal> = List(count) {
         var state = pick(finishes[0], random)
-        IntArray(cards.size) { i ->
+        Deal(cards, IntArray(cards.size) { i ->
             val next = places.getValue(cards[i]).mapNotNull { place -> place(i, state, place)?.let { place to it } }
             val (place, after) = pick(next.associateWith { finishes[i + 1][it.second] ?: 0L }, random)
             state = after
             place
-        }
+        })
     }
 
     /** One of the keys, as likely as its share of the values. */

@@ -16,9 +16,10 @@ data class Recommendation(val cards: List<String>, val gain: Double)
  * ponytail: an estimate, so near-equal guesses may swap places; raise [samples] if that matters. It ignores what the
  * guess gives away to the others.
  */
-fun recommend(game: Game, knowledge: Knowledge, samples: Int = 4000): List<Recommendation> {
-    val deals = knowledge.sample(samples, Random(1)) ?: return emptyList() // the same answer every time
-    val categories = game.cardSet.categories.map { it.second }
+fun recommend(knowledge: Knowledge, samples: Int = 4000): List<Recommendation> {
+    // Seeded, to give the same answer every time. The places themselves, since this looks at them millions of times.
+    val deals = knowledge.sample(samples, Random(1))?.map { it.places } ?: return emptyList()
+    val categories = knowledge.game.cardSet.categories.map { it.second }
     val starts = categories.runningFold(0) { start, cards -> start + cards.size }
     val solutions = deals.map { deal -> deal.indices.filter { deal[it] == SOLUTION }.toIntArray() }
 
@@ -32,7 +33,7 @@ fun recommend(game: Game, knowledge: Knowledge, samples: Int = 4000): List<Recom
 
     fun gain(guess: IntArray): Double {
         // The first answer is that nobody can disprove it. Then come three per player, one for each card they may show.
-        val weights = Array(1 + 3 * game.players.size) { DoubleArray(starts.last()) }
+        val weights = Array(1 + 3 * knowledge.game.players.size) { DoubleArray(starts.last()) }
         val totals = DoubleArray(weights.size)
         deals.forEachIndexed { d, deal ->
             var disprover = Int.MAX_VALUE // the first other player with a card, as I am 0 and ask in seat order

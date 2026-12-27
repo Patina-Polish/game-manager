@@ -20,6 +20,11 @@ class KnowledgeTest {
     private fun game(vararg s: Suggestion, hand: Set<String> = setOf("Study")) =
         Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob", "Cat"), hand, s.toList())
 
+    private fun Knowledge.holds(player: Int, card: String) = mark(player, card).holds
+    private fun Knowledge.chance(player: Int, card: String) = mark(player, card).chance
+    private fun Knowledge.isDoubtful(player: Int, card: String) = mark(player, card).doubtful
+    private fun Knowledge.solutionChance(card: String) = (status(card) as? CardStatus.Open)?.chance
+
     private fun solution(k: Knowledge) =
         CardSet.CLASSIC.categories.flatMap { it.second }.filter { k.status(it) is CardStatus.Solution }.toSet()
 
@@ -163,8 +168,8 @@ class KnowledgeTest {
         val k = Knowledge(game(Suggestion(ME, cards, bob, "Rope"), Suggestion(ann, listOf("Mayor Green", "Dagger", "Hall"), cat)))
         assertEquals(CardStatus.Held(ME, false), k.status("Study"))
         assertEquals(CardStatus.Held(bob, false), k.status("Rope"))
-        assertEquals(CardStatus.Open, k.status("Dagger")) // Cat may have shown it
-        assertEquals(CardStatus.Open, k.status("Kitchen"))
+        assertTrue(k.status("Dagger") is CardStatus.Open) // Cat may have shown it
+        assertTrue(k.status("Kitchen") is CardStatus.Open)
         assertEquals(CardStatus.Solution(false), Knowledge(game(Suggestion(ME, cards, null))).status("Rope"))
     }
 
@@ -272,12 +277,6 @@ class KnowledgeTest {
         )
     }
 
-    @Test fun badgesAreShortButDistinct() {
-        assertEquals(listOf("Me", "A", "B"), badges(listOf("Me", "Ann", "Bob")))
-        assertEquals(listOf("Me", "An", "Am", "Ma"), badges(listOf("Me", "Ann", "amy", "Mary")).map { it.replaceFirstChar(Char::uppercase) })
-        assertEquals(listOf("Me", "Ann", "Anna"), badges(listOf("Me", "Ann", "Anna")))
-    }
-
     @Test fun gameSurvivesSaving() {
         val g = game(Suggestion(ME, cards, bob, "Rope"), Suggestion(ann, cards, null))
         val bytes = ByteArrayOutputStream().also { ObjectOutputStream(it).writeObject(g) }.toByteArray()
@@ -300,6 +299,57 @@ class KnowledgeTest {
         }
         val names = listOf("Me", "Ann", "Bob", "Cat", "Dan", "Eve").take(playerCount)
         return Game(set, names, hands[ME], suggestions, first.takeIf { random.nextBoolean() }) to hands
+    }
+
+    /** Bob's only card is the Rope, so counting proves he has nothing else. That can't depend on an unrelated mistake. */
+    @Test fun provenFactsSurviveAnUnrelatedContradiction() {
+        val rope = Suggestion(ME, cards, bob, "Rope")
+        val wrong = Suggestion(ann, listOf("Mayor Green", "Dagger", "Study"), null) // the Study is mine
+        val k = Knowledge(game(wrong, rope).copy(sizes = listOf(1, 8, 1, 8)))
+        assertEquals(listOf(1), k.suspects)
+        assertEquals(Mark(false), k.mark(bob, "Kitchen"))
+        assertEquals("Bob doesn't have Kitchen", k.explain(bob, "Kitchen").verdict)
+        assertEquals(listOf(2), k.explain(bob, "Rope").entries) // numbered as people see it, though #1 is left out
+        assertFalse(k.explain(bob, "Rope").doubtful)
+    }
+
+    @Test fun everyAnswerAboutACardAgrees() {
+        val random = Random(5)
+        var conflicts = 0
+        repeat(60) { round ->
+            val (honest, _) = playRandomGame(random, playerCount = 3 + round % 4, turns = 3 + random.nextInt(12))
+            // Half of them get a mistake: someone else disproved a suggestion.
+            val number = 1 + random.nextInt(honest.suggestions.size)
+            val s = honest.suggestions[number - 1]
+            val other = honest.players.indices.filter { it != s.suggester && it != s.disprover }.random(random)
+            val k = Knowledge(if (round % 2 == 0) honest else honest.with(number, s.copy(disprover = other)))
+            if (k.conflict) conflicts++
+            for (card in honest.cardSet.cards) {
+                val marks = honest.players.indices.map { k.mark(it, card) }
+                val status = k.status(card)
+                assertEquals((status as? CardStatus.Held)?.by, marks.indexOfFirst { it.holds == true }.takeIf { it >= 0 })
+                if (status is CardStatus.Held) assertEquals(status.doubtful, marks[status.by].doubtful)
+                if (status is CardStatus.Open) assertTrue("$card ${status.chance}", status.chance!! < 1)
+                assertEquals(status.doubtful, k.explainSolution(card).doubtful)
+                marks.forEachIndexed { player, mark ->
+                    val why = k.explain(player, card)
+                    assertEquals(mark.doubtful, why.doubtful)
+                    assertEquals(mark.holds == null, " may have " in why.verdict)
+                    mark.chance?.let {
+                        assertTrue(mark.holds == null && it > 0 && it < 1)
+                        assertTrue(why.reason, share(it) in why.reason && why.entries.isNotEmpty())
+                    }
+                }
+            }
+        }
+        assertTrue("$conflicts", conflicts > 5)
+    }
+
+    @Test fun unsavedSuggestionIsNotCalledByNumber() {
+        val new = game(Suggestion(ME, cards, bob, "Rope"), Suggestion(ME, cards, cat, "Rope"))
+        assertEquals("Bob must have Rope (#1), but can't (this guess).", Knowledge(new, unsaved = 2).contradiction)
+        val disproof = game(Suggestion(ann, cards, bob), hand = cards.toSet())
+        assertTrue(Knowledge(disproof, unsaved = 1).contradiction!!.startsWith("Bob disproved this guess, but"))
     }
 
     @Test fun neverContradictsAnHonestGame() {
@@ -350,9 +400,10 @@ class KnowledgeTest {
             game(
                 Suggestion(ann, cards, cat), // Bob passed
                 Suggestion(ME, listOf("Mayor Green", "Rope", "Library"), cat, "Library"), // Ann and Bob passed
-                Suggestion(bob, listOf("Miss Scarlett", "Study", "Dagger"), ann), // Cat passed, and the Study is mine
+                Suggestion(bob, listOf("Miss Scarlett", "Dagger", "Hall"), ann), // Cat and I passed
             ),
         )
+        assertNull(k.contradiction)
         assertEquals(Explanation("You have Study", "It's in your hand.", hand = true), k.explain(ME, "Study"))
         assertEquals(Explanation("Bob doesn't have Rope", "Bob passed on #1.", listOf(1)), k.explain(bob, "Rope"))
         assertEquals(Explanation("Cat has Library", "Cat showed it to you in #2.", listOf(2)), k.explain(cat, "Library"))

@@ -1,7 +1,6 @@
 package com.lilott8apps.cluevalidator
 
 import java.io.Serializable
-import kotlin.math.roundToInt
 import kotlin.random.Random
 
 enum class CardSet(val title: String, val suspects: List<String>, val weapons: List<String>, val rooms: List<String>) {
@@ -19,6 +18,9 @@ enum class CardSet(val title: String, val suspects: List<String>, val weapons: L
     );
 
     val categories get() = listOf("Suspects" to suspects, "Weapons" to weapons, "Rooms" to rooms)
+
+    /** All of them, in the order of the categories. */
+    val cards get() = suspects + weapons + rooms
 }
 
 /** The user is always player 0. */
@@ -72,9 +74,12 @@ data class Game(
 /** The solution is set aside and everything else is dealt out. */
 const val DEALT = 18
 
-/** Every possible number of cards per player: whoever is dealt first, and those after them, get the extras. */
-fun handSizes(players: Int, firstDealt: Int?): List<List<Int>> =
-    (firstDealt?.let(::listOf) ?: (0 until players)).map { first ->
+/**
+ * Every possible number of cards per player: the [exact] ones if given, or else whoever is dealt first, and those after
+ * them, get the extras.
+ */
+fun handSizes(players: Int, firstDealt: Int?, exact: List<Int>? = null): List<List<Int>> =
+    exact?.let(::listOf) ?: (firstDealt?.let(::listOf) ?: (0 until players)).map { first ->
         List(players) { DEALT / players + if ((it - first).mod(players) < DEALT % players) 1 else 0 }
     }.distinct()
 
@@ -91,24 +96,53 @@ sealed interface Outcome {
 /** One suggestion as people see it: numbered from 1. [suspect]: see [Knowledge.suspects]. */
 data class Entry(val number: Int, val suggestion: Suggestion, val outcome: Outcome, val suspect: Boolean)
 
-/** Why a mark says what it does. [entries]: the numbers of the suggestions it rests on. [hand]: whether it rests on my hand. */
-data class Explanation(val verdict: String, val reason: String, val entries: List<Int> = emptyList(), val hand: Boolean = false)
+/**
+ * Why a mark says what it does. [entries]: the numbers of the suggestions it rests on. [hand]: whether it rests on my
+ * hand. [doubtful]: as in [Mark].
+ */
+data class Explanation(
+    val verdict: String, val reason: String, val entries: List<Int> = emptyList(), val hand: Boolean = false, val doubtful: Boolean = false,
+)
 
-/** What follows about a card. [doubtful]: it rests on a suggestion that may be the mistake behind a contradiction. */
+/**
+ * What is known about whether a player has a card: they do, they don't, or null if it can't be worked out.
+ *
+ * [doubtful]: it can't be worked out without a suggestion that may be the mistake behind a contradiction.
+ * [chance] (0..1): how likely they have it, only if that is open and a disproof points at the card.
+ */
+data class Mark(val holds: Boolean?, val doubtful: Boolean = false, val chance: Double? = null)
+
+/** What follows about a card. [doubtful]: as in [Mark]. */
 sealed interface CardStatus {
     val doubtful: Boolean
 
     data class Solution(override val doubtful: Boolean) : CardStatus
     data class Held(val by: Int, override val doubtful: Boolean) : CardStatus
-    data object Open : CardStatus { override val doubtful = false }
+
+    /**
+     * [chance] (0..1) is that it's the solution, or null if no deal fits. Exactly 0 means it can't be, though its holder
+     * is unknown.
+     */
+    data class Open(val chance: Double?) : CardStatus { override val doubtful = false }
 }
 
 /**
  * Everything that follows from a game's hand and suggestions, recomputed from scratch each time.
  *
  * Simple rules come first, because they can say why. Counting the deals that remain then finds whatever they miss.
+ *
+ * While the entries contradict each other, whatever holds without the suspects is certain, and what only follows with
+ * them is in doubt. [mark], [status], [explain] and [entries] all go by that, so they agree.
+ *
+ * @param ignored numbers of suggestions to leave out. The rest keep their numbers.
+ * @param unsaved the number of a suggestion still being entered, which [contradiction] then calls "this guess".
  */
-class Knowledge(private val game: Game) {
+class Knowledge private constructor(val game: Game, private val ignored: Set<Int>, private val unsaved: Int?) {
+    constructor(game: Game, unsaved: Int? = null) : this(game, emptySet(), unsaved)
+
+    /** The suggestions that count, by number. */
+    private val used = game.suggestions.withIndex().associate { (i, s) -> i + 1 to s } - ignored
+
     private val players = game.players.indices
     private val categories = game.cardSet.categories
     private val facts = mutableMapOf<Pair<Int, String>, Fact>()
@@ -125,9 +159,9 @@ class Knowledge(private val game: Game) {
         Deals(
             categories.map { it.second },
             // A hand that fits no even deal can only come from an older save, so don't hold it against the entries.
-            (game.sizes?.let(::listOf) ?: handSizes(players.count(), game.firstDealt)).filter { it[ME] == game.hand.size },
+            handSizes(players.count(), game.firstDealt, game.sizes).filter { it[ME] == game.hand.size },
             categories.flatMap { (_, cards) -> cards.map { card -> card to places(card, cards).filter { it == SOLUTION || card !in solution } } }.toMap(),
-            game.suggestions.mapNotNull { s ->
+            used.values.mapNotNull { s ->
                 if (s.disprover == null || s.shown != null) null else s.disprover to s.cards.filter { rule(s.disprover, it) != false }.toSet()
             },
         )
@@ -147,34 +181,42 @@ class Knowledge(private val game: Game) {
     /** Numbers of the suggestions that, if wrong, would each explain the contradiction on their own. */
     val suspects: List<Int> by lazy {
         if (!conflict) emptyList()
-        else (1..game.suggestions.size).filter { !Knowledge(game.without(it)).conflict }
+        else used.keys.filter { !without(listOf(it)).conflict }
     }
+
+    private fun without(numbers: Collection<Int>) = Knowledge(game, ignored + numbers, unsaved)
 
     /** What is left when every suspect is ignored, or every suggestion if no single one explains the contradiction. */
-    private val settled: Knowledge by lazy {
-        if (!conflict) this
-        else Knowledge(game.without(*suspects.ifEmpty { (1..game.suggestions.size).toList() }.toIntArray()))
+    private val settled: Knowledge by lazy { if (!conflict) this else without(suspects.ifEmpty { used.keys }) }
+
+    fun mark(player: Int, card: String): Mark {
+        val known = known(player, card)
+        if (known.holds != null || settled.pointingAt(player, card).isEmpty()) return known
+        return known.copy(chance = settled.counted?.share(player, card))
     }
 
+    /** The [mark] without its chance. */
+    private fun known(player: Int, card: String): Mark =
+        settled.proven(player, card)?.let { Mark(it) } ?: rule(player, card)?.let { Mark(it, doubtful = true) } ?: Mark(null)
+
     fun status(card: String): CardStatus {
-        val holder = holder(card)
+        val holder = players.firstOrNull { known(it, card).holds == true }
         return when {
-            isSolution(card) -> CardStatus.Solution(doubtful = !settled.isSolution(card))
-            holder != null -> CardStatus.Held(holder, isDoubtful(holder, card))
-            else -> CardStatus.Open
+            settled.provenSolution(card) -> CardStatus.Solution(doubtful = false)
+            holder != null -> CardStatus.Held(holder, known(holder, card).doubtful)
+            isRivalSolution(card) -> CardStatus.Solution(doubtful = true)
+            else -> CardStatus.Open(settled.counted?.share(SOLUTION, card))
         }
     }
 
-    /** Whether what [holds] says rests on a suspect. */
-    fun isDoubtful(player: Int, card: String): Boolean =
-        holds(player, card).let { it != null && it != settled.holds(player, card) }
+    /** Whether the card is only the solution if the suspects are right, and no other is for certain. */
+    private fun isRivalSolution(card: String) =
+        solutions.any { (category, solved) -> solved.card == card && category.none { settled.provenSolution(it) } }
 
-    /** true: holds it. false: does not. null: not certain. See [isDoubtful]. */
-    fun holds(player: Int, card: String): Boolean? = rule(player, card) ?: counted?.certain(player, card)
+    /** What these entries prove, without regard to a contradiction. */
+    private fun proven(player: Int, card: String): Boolean? = rule(player, card) ?: counted?.certain(player, card)
 
-    private fun isSolution(card: String) = solutions.values.any { it.card == card } || counted?.certain(SOLUTION, card) == true
-
-    private fun holder(card: String): Int? = players.firstOrNull { holds(it, card) == true }
+    private fun provenSolution(card: String) = solutions.values.any { it.card == card } || counted?.certain(SOLUTION, card) == true
 
     /** The deals, if any fit. */
     private val counted get() = deals?.takeIf { it.any }
@@ -188,28 +230,27 @@ class Knowledge(private val game: Game) {
     fun deducedSince(old: Knowledge): List<String> {
         if (conflict) return emptyList()
         val seen = game.suggestions.map { it.disprover to it.shown }.toSet()
-        return categories.flatMap { it.second }.mapNotNull { card ->
+        return game.cardSet.cards.mapNotNull { card ->
             val status = status(card)
             when {
                 status == old.status(card) -> null
-                status is CardStatus.Solution -> "$card is the solution"
-                status is CardStatus.Held && (status.by to card) !in seen -> "${name(status.by)} has $card"
+                status is CardStatus.Solution -> solutionIs(card)
+                status is CardStatus.Held && (status.by to card) !in seen -> game.has(status.by, card)
                 else -> null
             }
         }
     }
 
     /** One per suggestion, in order. */
-    val entries: List<Entry> by lazy {
-        game.suggestions.mapIndexed { i, s -> Entry(i + 1, s, outcome(s), i + 1 in suspects) }
-    }
+    val entries: List<Entry> by lazy { used.map { (number, s) -> Entry(number, s, outcome(s), number in suspects) } }
 
     private fun outcome(s: Suggestion): Outcome {
         if (s.disprover == null) return Outcome.Undisproved
-        if (s.shown != null) return Outcome.Shown(s.shown, isDoubtful(s.disprover, s.shown))
+        if (s.shown != null) return Outcome.Shown(s.shown, known(s.disprover, s.shown).doubtful)
         if (s.disprover == ME && s.cards.any { it in game.hand }) return Outcome.Mine
-        val (doubtful, certain) = s.cards.filter { holds(s.disprover, it) == true }.partition { isDoubtful(s.disprover, it) }
-        val open = s.cards.filter { holds(s.disprover, it) == null }
+        val marks = s.cards.associateWith { known(s.disprover, it) }
+        val (doubtful, certain) = s.cards.filter { marks.getValue(it).holds == true }.partition { marks.getValue(it).doubtful }
+        val open = s.cards.filter { marks.getValue(it).holds == null }
         return when {
             certain.isNotEmpty() || doubtful.isNotEmpty() -> Outcome.Holds(certain, doubtful)
             open.isNotEmpty() -> Outcome.Maybe(open)
@@ -217,39 +258,24 @@ class Knowledge(private val game: Game) {
         }
     }
 
-    /**
-     * The chance (0..1) that the player has the card, if a disproof points at it and nothing is certain; otherwise null.
-     * Leaves out the suspects while the entries contradict each other.
-     */
-    fun chance(player: Int, card: String): Double? {
-        if (holds(player, card) != null || !settled.pointsAt(player, card)) return null
-        return settled.counted?.share(player, card)
-    }
-
-    /**
-     * The chance (0..1) that an open card is the solution, or null if it isn't open or no deal fits. Exactly 0 means it
-     * can't be, though its holder is unknown. Leaves out the suspects while the entries contradict each other.
-     */
-    fun solutionChance(card: String): Double? =
-        if (status(card) != CardStatus.Open) null else settled.counted?.share(SOLUTION, card)
+    /** Numbers of the disproofs by the player that may have shown the card. */
+    private fun pointingAt(player: Int, card: String): List<Int> =
+        entries.filter { it.suggestion.disprover == player && it.outcome is Outcome.Maybe && card in it.outcome.cards }.map { it.number }
 
     /** The chance (0..1) that these cards are the whole solution, counted exactly, or null if no deal fits. */
     fun accusationChance(cards: List<String>): Double? = counted?.let { deals(cards).total.toDouble() / it.total }
 
-    /** The chance (0..1) that the card is the solution, 1 if that is certain, or null if no deal fits. */
-    fun solutionShare(card: String): Double? = counted?.share(SOLUTION, card)
-
-    /** Why [holds] says what it does, or what is known if it can't say. */
+    /** Why [mark] says what it does, or what is known if it can't say. */
     fun explain(player: Int, card: String): Explanation {
-        val holds = holds(player, card)
-        val verdict = "${name(player)} ${if (player == ME) "have" else "has"} $card".takeIf { holds == true }
-            ?: "${name(player)} ${if (player == ME) "don't" else "doesn't"} have $card".takeIf { holds == false }
-        val fact = facts[player to card]
-        if (verdict != null) return if (fact == null) Explanation(verdict, COUNTED) else explanation(verdict, fact.reason(), fact.why)
-
-        val pointing = entries.filter { it.suggestion.disprover == player && it.outcome is Outcome.Maybe && card in it.outcome.cards }.map { it.number }
+        val mark = known(player, card)
+        if (mark.holds != null) {
+            val verdict = if (mark.holds) game.has(player, card) else game.lacks(player, card)
+            val fact = (if (mark.doubtful) this else settled).facts[player to card]
+            return explanation(verdict, fact?.reason?.invoke(), fact?.why, mark.doubtful)
+        }
+        val pointing = settled.pointingAt(player, card)
         return Explanation(
-            "${name(player)} may have $card",
+            "${game.name(player)} may have $card",
             listOfNotNull(
                 settled.counted?.share(player, card)?.let { "That's so in ${share(it)} of the deals that fit." },
                 "It may be the card shown in ${either(pointing.map { "#$it" })}.".takeIf { pointing.isNotEmpty() },
@@ -260,34 +286,34 @@ class Knowledge(private val game: Game) {
 
     /** Whether the card is the solution, and why. */
     fun explainSolution(card: String): Explanation = when (val status = status(card)) {
-        is CardStatus.Solution -> solutions.values.find { it.card == card }
-            ?.let { explanation("$card is the solution", it.reason, it.why) } ?: Explanation("$card is the solution", COUNTED)
+        is CardStatus.Solution -> (if (status.doubtful) this else settled).solutions.values.find { it.card == card }
+            .let { explanation(solutionIs(card), it?.reason, it?.why, status.doubtful) }
         is CardStatus.Held -> explain(status.by, card).let { it.copy(verdict = "$card isn't the solution", reason = "${it.verdict}. ${it.reason}") }
-        CardStatus.Open -> when (val chance = solutionChance(card)) {
+        is CardStatus.Open -> when (status.chance) {
             null -> Explanation("$card may be the solution", "The entries contradict each other, so there are no chances to show.")
             0.0 -> Explanation("$card isn't the solution", COUNTED)
-            else -> Explanation("$card may be the solution", "That's so in ${share(chance)} of the deals that fit.")
+            else -> Explanation("$card may be the solution", "That's so in ${share(status.chance)} of the deals that fit.")
         }
     }
 
-    private fun explanation(verdict: String, reason: String, why: Set<Int>) =
-        Explanation(verdict, reason, (why - HAND).sorted(), HAND in why)
+    /** Without a [reason], it was found by counting. */
+    private fun explanation(verdict: String, reason: String?, why: Set<Int>?, doubtful: Boolean) =
+        Explanation(verdict, reason ?: COUNTED, (why.orEmpty() - HAND).sorted(), HAND in why.orEmpty(), doubtful)
 
     /** Random deals that fit, as in [Deals.sample], or null if none do. */
-    fun sample(count: Int, random: Random): List<IntArray>? = counted?.sample(count, random)
-
-    private fun pointsAt(player: Int, card: String) =
-        holds(player, card) == null && entries.any { it.suggestion.disprover == player && it.outcome is Outcome.Maybe && card in it.outcome.cards }
+    fun sample(count: Int, random: Random): List<Deal>? = counted?.sample(count, random)
 
     init {
-        categories.flatMap { it.second }.forEach { learn(ME, it, it in game.hand, setOf(HAND)) { if (it in game.hand) "It's in your hand." else "It isn't in your hand." } }
-        game.suggestions.forEachIndexed { i, s ->
-            for (p in s.passers(players.count())) s.cards.forEach { learn(p, it, false, setOf(i + 1)) { "${name(p)} passed on #${i + 1}." } }
-            if (s.disprover != null && s.shown != null) learn(s.disprover, s.shown, true, setOf(i + 1)) { "${name(s.disprover)} showed it to you in #${i + 1}." }
+        game.cardSet.cards.forEach { learn(ME, it, it in game.hand, setOf(HAND)) { if (it in game.hand) "It's in your hand." else "It isn't in your hand." } }
+        for ((number, s) in used) {
+            for (p in s.passers(players.count())) s.cards.forEach { learn(p, it, false, setOf(number)) { "${game.name(p)} passed on ${called(number)}." } }
+            if (s.disprover != null && s.shown != null) {
+                learn(s.disprover, s.shown, true, setOf(number)) { "${game.name(s.disprover)} showed it to you in ${called(number)}." }
+            }
         }
         do {
             val before = facts.size + solutions.size
-            game.suggestions.forEachIndexed { i, s -> narrow(i + 1, s) }
+            used.forEach { (number, s) -> narrow(number, s) }
             categories.forEach { (title, cards) -> solve(title, cards) }
         } while (facts.size + solutions.size > before)
     }
@@ -297,10 +323,10 @@ class Knowledge(private val game: Game) {
         if (old != null) {
             if (old.value != value) {
                 val (has, hasNot) = if (value) why to old.why else old.why to why
-                contradict("${name(player)} must have $card (${cite(has)}), but can't (${cite(hasNot)}).")
+                contradict("${game.name(player)} must have $card (${cite(has)}), but can't (${cite(hasNot)}).")
             }
         } else if (value) {
-            players.filter { it != player }.forEach { learn(it, card, false, why) { "${name(player)} ${if (player == ME) "have" else "has"} it." } }
+            players.filter { it != player }.forEach { learn(it, card, false, why) { "${game.has(player, "it")}." } }
         }
     }
 
@@ -309,11 +335,11 @@ class Knowledge(private val game: Game) {
         val (left, out) = s.cards.partition { rule(disprover, it) != false }
         if (left.isEmpty()) {
             val reasons = out.map { "$it (${cite(why(disprover, it))})" }
-            contradict("${name(disprover)} disproved #$number, but can't have ${either(reasons)}.")
+            contradict("${game.name(disprover)} disproved ${called(number)}, but can't have ${either(reasons)}.")
         }
         if (left.size == 1) {
             learn(disprover, left.single(), true, out.flatMap { why(disprover, it) }.toSet() + number) {
-                "${name(disprover)} disproved #$number, but can't have ${either(out)}."
+                "${game.name(disprover)} disproved ${called(number)}, but can't have ${either(out)}."
             }
         }
     }
@@ -348,10 +374,10 @@ class Knowledge(private val game: Game) {
 
     private fun why(player: Int, card: String) = facts[player to card]?.why.orEmpty()
 
-    private fun name(player: Int) = if (player == ME) "You" else game.players[player]
+    private fun called(number: Int) = if (number == unsaved) "this guess" else "#$number"
 
     private fun cite(why: Set<Int>) =
-        ((why - HAND).sorted().map { "#$it" } + listOfNotNull("your hand".takeIf { HAND in why })).joinToString()
+        ((why - HAND).sorted().map(::called) + listOfNotNull("your hand".takeIf { HAND in why })).joinToString()
 
     private fun contradict(text: String) {
         if (clash == null) clash = text
@@ -367,19 +393,4 @@ class Knowledge(private val game: Game) {
         const val HAND = 0
         const val COUNTED = "No other way of dealing the cards fits all the entries together."
     }
-}
-
-/** A chance as a percentage: never 0% or 100%, which would look certain. */
-fun share(chance: Double) = "${(chance * 100).roundToInt().coerceIn(1, 99)}%"
-
-/** "a", "a or b", "a, b or c". */
-fun either(items: List<String>) =
-    if (items.size < 2) items.joinToString() else items.dropLast(1).joinToString() + " or " + items.last()
-
-/** Shortest start of each name that no other player shares; [ME] stays whole. */
-fun badges(players: List<String>): List<String> = players.mapIndexed { i, name ->
-    if (i == ME) name
-    else (1..name.length).map(name::take).firstOrNull { start ->
-        players.indices.none { it != i && players[it].startsWith(start, ignoreCase = true) }
-    } ?: name
 }
