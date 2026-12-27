@@ -1,4 +1,4 @@
-package com.lilott8apps.cluevalidator
+package com.lilott8apps.gamemanager.clue
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue

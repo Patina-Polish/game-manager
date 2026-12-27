@@ -1,4 +1,4 @@
-package com.lilott8apps.cluevalidator
+package com.lilott8apps.gamemanager.clue
 
 import java.io.Serializable
 import kotlin.random.Random

@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.lilott8apps.cluevalidator"
+    namespace = "com.lilott8apps.gamemanager"
     compileSdk {
         version = release(36) {
             minorApiLevel = 1
@@ -12,7 +12,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.lilott8apps.cluevalidator"
+        applicationId = "com.lilott8apps.gamemanager"
         minSdk = 36
         targetSdk = 36
         versionCode = 1

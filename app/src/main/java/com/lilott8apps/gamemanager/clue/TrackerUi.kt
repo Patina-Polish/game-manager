@@ -1,4 +1,4 @@
-package com.lilott8apps.cluevalidator
+package com.lilott8apps.gamemanager.clue
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.lilott8apps.gamemanager.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

@@ -1,4 +1,4 @@
-package com.lilott8apps.cluevalidator.ui.theme
+package com.lilott8apps.gamemanager.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle

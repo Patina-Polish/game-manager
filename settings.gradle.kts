@@ -22,6 +22,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Clue Validator"
+rootProject.name = "Game Manager"
 include(":app")
  

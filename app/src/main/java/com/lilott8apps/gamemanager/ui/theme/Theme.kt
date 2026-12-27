@@ -1,4 +1,4 @@
-package com.lilott8apps.cluevalidator.ui.theme
+package com.lilott8apps.gamemanager.ui.theme
 
 import android.app.Activity
 import android.os.Build
@@ -34,7 +34,7 @@ private val LightColorScheme = lightColorScheme(
 )
 
 @Composable
-fun ClueValidatorTheme(
+fun GameManagerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     // Dynamic color is available on Android 12+
     dynamicColor: Boolean = true,

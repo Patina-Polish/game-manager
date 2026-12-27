@@ -1,4 +1,4 @@
-package com.lilott8apps.cluevalidator
+package com.lilott8apps.gamemanager.clue
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -463,7 +463,7 @@ class KnowledgeTest {
         assertFalse(game(Suggestion(ann, cards, null)).mentions(bob))
     }
 
-    /** Written before [Game.firstDealt] existed. */
+    /** Written before [Game.firstDealt] existed, with the class names since updated to this package. */
     @Test fun olderSavesStillLoad() {
         val bytes = java.util.Base64.getDecoder().decode(OLD_SAVE)
         val expected = Game(
@@ -477,17 +477,17 @@ class KnowledgeTest {
     }
 
     private companion object {
-        const val OLD_SAVE = "rO0ABXNyACJjb20ubGlsb3R0OGFwcHMuY2x1ZXZhbGlkYXRvci5HYW1lAAAAAAAAAAECAARMAAdjYXJkU2V0dAAnTGNvbS9saWxvdHQ4YXBwcy" +
-            "9jbHVldmFsaWRhdG9yL0NhcmRTZXQ7TAAEaGFuZHQAD0xqYXZhL3V0aWwvU2V0O0wAB3BsYXllcnN0ABBMamF2YS91dGlsL0xpc3Q7TAALc3Vn" +
-            "Z2VzdGlvbnNxAH4AA3hwfnIAJWNvbS5saWxvdHQ4YXBwcy5jbHVldmFsaWRhdG9yLkNhcmRTZXQAAAAAAAAAABIAAHhyAA5qYXZhLmxhbmcuRW" +
-            "51bQAAAAAAAAAAEgAAeHB0AAZXSU5FUllzcgAXamF2YS51dGlsLkxpbmtlZEhhc2hTZXTYbNdald0qHgIAAHhyABFqYXZhLnV0aWwuSGFzaFNl" +
-            "dLpEhZWWuLc0AwAAeHB3DAAAAAg/QAAAAAAABHQACkxhZHkgUm9zw6l0AAlDb3Jrc2NyZXd0AAdUZXJyYWNldAAGTG91bmdleHNyABpqYXZhLn" +
-            "V0aWwuQXJyYXlzJEFycmF5TGlzdNmkPL7NiAbSAgABWwABYXQAE1tMamF2YS9sYW5nL09iamVjdDt4cHVyABNbTGphdmEubGFuZy5TdHJpbmc7" +
-            "rdJW5+kde0cCAAB4cAAAAAR0AAJNZXQAA0FubnQAA0JvYnQAA0NhdHNxAH4AEHVyACtbTGNvbS5saWxvdHQ4YXBwcy5jbHVldmFsaWRhdG9yLl" +
-            "N1Z2dlc3Rpb2472OFjmfO4CgkCAAB4cAAAAAJzcgAoY29tLmxpbG90dDhhcHBzLmNsdWV2YWxpZGF0b3IuU3VnZ2VzdGlvbgAAAAAAAAABAgAE" +
-            "SQAJc3VnZ2VzdGVyTAAFY2FyZHNxAH4AA0wACWRpc3Byb3ZlcnQAE0xqYXZhL2xhbmcvSW50ZWdlcjtMAAVzaG93bnQAEkxqYXZhL2xhbmcvU3" +
-            "RyaW5nO3hwAAAAAHNxAH4AEHVxAH4AEwAAAAN0AAtMb3JkIE1hbGJlY3QAC1dpbmUgQm90dGxldAAKR3JlZW5ob3VzZXNyABFqYXZhLmxhbmcu" +
-            "SW50ZWdlchLioKT3gYc4AgABSQAFdmFsdWV4cgAQamF2YS5sYW5nLk51bWJlcoaslR0LlOCLAgAAeHAAAAACcQB+ACNzcQB+ABwAAAABc3EAfg" +
-            "AQdXEAfgATAAAAA3QADE1heW9yIE1lcmxvdHQADEdhcmRlbiBTdGFrZXEAfgAOcHA="
+        const val OLD_SAVE = "rO0ABXNyACVjb20ubGlsb3R0OGFwcHMuZ2FtZW1hbmFnZXIuY2x1ZS5HYW1lAAAAAAAAAAECAARMAAdjYXJkU2V0dAAqTGNvbS9saWxvdHQ4YX" +
+            "Bwcy9nYW1lbWFuYWdlci9jbHVlL0NhcmRTZXQ7TAAEaGFuZHQAD0xqYXZhL3V0aWwvU2V0O0wAB3BsYXllcnN0ABBMamF2YS91dGlsL0xpc3Q7" +
+            "TAALc3VnZ2VzdGlvbnNxAH4AA3hwfnIAKGNvbS5saWxvdHQ4YXBwcy5nYW1lbWFuYWdlci5jbHVlLkNhcmRTZXQAAAAAAAAAABIAAHhyAA5qYX" +
+            "ZhLmxhbmcuRW51bQAAAAAAAAAAEgAAeHB0AAZXSU5FUllzcgAXamF2YS51dGlsLkxpbmtlZEhhc2hTZXTYbNdald0qHgIAAHhyABFqYXZhLnV0" +
+            "aWwuSGFzaFNldLpEhZWWuLc0AwAAeHB3DAAAAAg/QAAAAAAABHQACkxhZHkgUm9zw6l0AAlDb3Jrc2NyZXd0AAdUZXJyYWNldAAGTG91bmdleH" +
+            "NyABpqYXZhLnV0aWwuQXJyYXlzJEFycmF5TGlzdNmkPL7NiAbSAgABWwABYXQAE1tMamF2YS9sYW5nL09iamVjdDt4cHVyABNbTGphdmEubGFu" +
+            "Zy5TdHJpbmc7rdJW5+kde0cCAAB4cAAAAAR0AAJNZXQAA0FubnQAA0JvYnQAA0NhdHNxAH4AEHVyAC5bTGNvbS5saWxvdHQ4YXBwcy5nYW1lbW" +
+            "FuYWdlci5jbHVlLlN1Z2dlc3Rpb2472OFjmfO4CgkCAAB4cAAAAAJzcgArY29tLmxpbG90dDhhcHBzLmdhbWVtYW5hZ2VyLmNsdWUuU3VnZ2Vz" +
+            "dGlvbgAAAAAAAAABAgAESQAJc3VnZ2VzdGVyTAAFY2FyZHNxAH4AA0wACWRpc3Byb3ZlcnQAE0xqYXZhL2xhbmcvSW50ZWdlcjtMAAVzaG93bn" +
+            "QAEkxqYXZhL2xhbmcvU3RyaW5nO3hwAAAAAHNxAH4AEHVxAH4AEwAAAAN0AAtMb3JkIE1hbGJlY3QAC1dpbmUgQm90dGxldAAKR3JlZW5ob3Vz" +
+            "ZXNyABFqYXZhLmxhbmcuSW50ZWdlchLioKT3gYc4AgABSQAFdmFsdWV4cgAQamF2YS5sYW5nLk51bWJlcoaslR0LlOCLAgAAeHAAAAACcQB+AC" +
+            "NzcQB+ABwAAAABc3EAfgAQdXEAfgATAAAAA3QADE1heW9yIE1lcmxvdHQADEdhcmRlbiBTdGFrZXEAfgAOcHA="
     }
 }
