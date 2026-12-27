@@ -363,7 +363,9 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
         HorizontalDivider()
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) {
             game.cardSet.categories.forEachIndexed { i, (title, cards) ->
-                item(key = title) { Heading(title, CATEGORY_ICONS[i]) }
+                item(key = title) {
+                    Box(Modifier.padding(top = if (i == 0) 0.dp else 16.dp)) { Heading(title, CATEGORY_ICONS[i], accent = CATEGORY_ACCENTS[i]) }
+                }
                 items(cards, key = { it }) { card ->
                     val status = knowledge.status(card)
                     val solved = status is CardStatus.Solution && !status.doubtful
