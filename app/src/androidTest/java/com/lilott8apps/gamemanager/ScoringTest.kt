@@ -80,4 +80,24 @@ class ScoringTest {
         tap("Results")
         rule.onNodeWithText("Player 1 wins by political supremacy").assertExists()
     }
+
+    @Test
+    fun pickedDuelCardsFillTheSheet() {
+        tap("7 Wonders Duel")
+        tap("Score")
+        tap("Pick cards, wonders and tokens")
+        listOf("Palace", "Magistrates Guild").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        tap("Player 2")
+        rule.onNodeWithText("Palace · Player 1").performScrollTo().performClick() // moves it
+        rule.onNodeWithText("Altar").performScrollTo().performClick()
+        rule.onNodeWithText("Magistrates Guild: 2 points, for 2 blue cards").assertExists()
+        tap("Done")
+
+        enter("Civilian (blue), Player 2", "1")
+        rule.onNodeWithText("Plus picked: Player 1 0 · Player 2 10").assertExists()
+        tap("Results")
+        rule.onNodeWithText("Player 2 wins").assertExists()
+        rule.onNodeWithText("Civilian (blue) 11").assertExists()
+        rule.onNodeWithText("Guilds (purple) 2").assertExists()
+    }
 }

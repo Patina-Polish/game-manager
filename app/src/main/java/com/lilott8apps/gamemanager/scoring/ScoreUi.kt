@@ -138,6 +138,8 @@ internal fun LineEntry(
     values: List<Int?>,
     accent: Accent? = null,
     negative: Boolean = false,
+    /** Points each player has on this line besides [values]. */
+    picked: List<Int> = emptyList(),
     onChange: (Int, Int?) -> Unit,
 ) {
     Section(title, accent = accent) {
@@ -151,6 +153,9 @@ internal fun LineEntry(
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
+        }
+        if (picked.any { it != 0 }) {
+            Text("Plus picked: " + names.zip(picked) { name, points -> "$name $points" }.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

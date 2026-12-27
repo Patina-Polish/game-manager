@@ -41,6 +41,8 @@ data class Game(
     val supremacy: Supremacy? = null,
     /** Who won by [supremacy]. */
     val supreme: Int = 0,
+    /** Which player has each picked piece. */
+    val owners: Map<Piece, Int> = emptyMap(),
     /** Whether setup is done. */
     val started: Boolean = false,
 ) : Serializable {
@@ -51,11 +53,33 @@ data class Game(
     /** [supremacy], unless its expansion is no longer in play. */
     val won get() = supremacy?.takeIf { it in supremacies }
 
+    /** The groups to pick from. Cards worth nothing themselves matter only to a guild. */
+    val kinds get() = Kind.entries.filter { kind -> kind.line != null || owners.keys.any { it.counts == kind } }
+
+    /** [player] takes [piece], or gives it back. */
+    fun tapped(piece: Piece, player: Int) = copy(owners = if (owners[piece] == player) owners - piece else owners + (piece to player))
+
+    private fun count(player: Int, kind: Kind) = owners.count { (piece, owner) -> owner == player && piece.kind == kind }
+
+    /** How many things [guild] scores for: those in the city with the most. Moneylenders counts sets of 3 coins. */
+    fun counted(guild: Piece) = players.indices.maxOf { guild.counts?.let { kind -> count(it, kind) } ?: (typed(it, Line.COINS) / 3) }
+
+    /** Points on [line] from the pieces [player] picked. */
+    fun picked(player: Int, line: Line) = owners.filter { (piece, owner) -> owner == player && piece.kind.line == line }.keys.sumOf {
+        when {
+            it.kind == Kind.GUILD -> it.points * counted(it)
+            it == Piece.MATHEMATICS -> it.points * count(player, Kind.TOKEN)
+            else -> it.points
+        }
+    }
+
+    private fun typed(player: Int, line: Line) = players[player].values[line] ?: 0
+
     fun scores() = players.mapIndexed { i, player ->
-        val parts = lines.map { it.title to it.points(player.values[it] ?: 0) } +
+        val parts = lines.map { it.title to it.points(typed(i, it)) + picked(i, it) } +
             ("Military" to (if (i == 0) military else -military).coerceAtLeast(0))
         val temples = if (Expansion.PANTHEON in expansions) listOf("Grand Temples" to TEMPLE_POINTS[player.temples]) else emptyList()
-        Score(labels[i], parts + temples, tiebreak = player.values[Line.CIVILIAN] ?: 0)
+        Score(labels[i], parts + temples, tiebreak = typed(i, Line.CIVILIAN) + picked(i, Line.CIVILIAN))
     }
 
     fun headline() = won?.let { "${labels[supreme]} wins by ${it.title.lowercase()} supremacy" } ?: headline(ranked(scores()), "blue cards")
