@@ -312,11 +312,9 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
         },
     ) { padding ->
         Column(Modifier.padding(padding)) {
-            knowledge.contradiction?.let { contradiction ->
-                val advice = if (knowledge.suspects.isEmpty()) "No single suggestion explains this. Check several, and your hand (Edit setup in the menu)."
-                else "Check ${either(knowledge.suspects.map { "#$it" })} in History."
+            knowledge.advice()?.let {
                 Text(
-                    "$contradiction\n$advice",
+                    it,
                     Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(16.dp),
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
@@ -324,8 +322,8 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
             tabStates.SaveableStateProvider(tab) {
                 when (tab) {
                     Tab.GRID -> GridScreen(game, knowledge)
-                    Tab.SUGGEST -> SuggestScreen(game, knowledge) {
-                        update(game + it)
+                    Tab.SUGGEST -> SuggestScreen(knowledge) {
+                        update(it)
                         tabStates.removeState(Tab.SUGGEST)
                         tab = Tab.GRID
                     }
@@ -376,9 +374,7 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
                         Text(
                             if (status is CardStatus.Solution) "★${status.question} $card" else card,
                             Modifier.weight(2.2f).clickable(onClickLabel = "Explain") { asked = SOLUTION to card }.padding(horizontal = 4.dp).semantics {
-                                if (solved) contentDescription = "$card, solution"
-                                if (status is CardStatus.Solution && status.doubtful) contentDescription = "$card, in doubt, may be the solution"
-                                if (ruledOut) contentDescription = "$card, not the solution"
+                                status.spoken(card)?.let { contentDescription = it }
                             },
                             color = onSolution ?: if (ruledOut) colors.outline else colors.onSurface,
                             textDecoration = if (ruledOut) TextDecoration.LineThrough else null,
@@ -407,12 +403,10 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
 @Composable
 private fun SolutionChance(card: String, chance: Double?, modifier: Modifier, onClick: () -> Unit) {
     if (chance == null) return Spacer(modifier)
-    val (text, description) =
-        if (chance == 0.0) "✗" to "can't be the solution" else share(chance).let { it to "$it chance of being the solution" }
     Text(
-        text,
+        solutionSymbol(chance),
         modifier.clickable(onClick = onClick).clearAndSetSemantics {
-            contentDescription = "$card: $description"
+            contentDescription = "$card: ${solutionSpoken(chance)}"
             onClick("Explain") { onClick(); true }
         },
         textAlign = TextAlign.Center, maxLines = 1, style = MaterialTheme.typography.labelLarge,
@@ -430,18 +424,10 @@ private fun onSolutionColor() = if (isSystemInDarkTheme()) Color.Black else Colo
 /** The holder is circled; chances are dashed and a different color. [onSolution] is the ✗ color in the solution's row, which is already filled. */
 @Composable
 private fun Cell(player: String, card: String, mark: Mark, onSolution: Color?, modifier: Modifier, onClick: () -> Unit) {
-    val (holds, doubtful, chance) = mark
+    val (holds, _, chance) = mark
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(6.dp)
     val uncertain = if (isSystemInDarkTheme()) Color(0xFFFFB74D) else Color(0xFF8A5000)
-    val question = if (doubtful) "?" else ""
-    val certainty = if (doubtful) "in doubt" else "certain"
-    val (text, description) = when {
-        holds == true -> question to "$certainty, holds it" // inside the circle
-        holds == false -> "✗$question" to "$certainty, does not hold it"
-        chance != null -> share(chance) to "uncertain, ${share(chance)}"
-        else -> "·" to "unknown"
-    }
     val look = when {
         holds == true -> Modifier.drawBehind {
             drawCircle(colors.onBackground, 9.dp.toPx(), style = Stroke(3.dp.toPx()))
@@ -456,13 +442,13 @@ private fun Cell(player: String, card: String, mark: Mark, onSolution: Color?, m
     Box(
         modifier.height(32.dp).clickable(onClick = onClick).padding(2.dp).then(look)
             .clearAndSetSemantics {
-                contentDescription = "$player, $card: $description"
+                contentDescription = "$player, $card: ${mark.spoken}"
                 onClick("Explain") { onClick(); true }
             },
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text,
+            mark.symbol,
             color = when {
                 holds == true -> colors.onBackground
                 holds == false -> onSolution ?: colors.onSurfaceVariant
@@ -526,7 +512,7 @@ private fun AccuseScreen(game: Game, knowledge: Knowledge) {
                         Text(card, style = MaterialTheme.typography.titleMedium)
                     }
                 }
-                Text(if (found.chance == 1.0) "Certain. Make your accusation!" else "${odds(found.chance)} likely to be right")
+                Text(found.verdict)
             }
         }
         Section("How close is everyone?", accent = Accent.BLUE) {
@@ -537,16 +523,11 @@ private fun AccuseScreen(game: Game, knowledge: Knowledge) {
             )
             game.players.forEachIndexed { i, name ->
                 val chance = if (i == ME) best?.chance else others[i]
-                val text = when {
-                    chance == null -> "…"
-                    i == ME && chance == 1.0 -> "Certain"
-                    i == ME -> odds(chance)
-                    else -> "About ${odds(chance).lowercase()}"
-                }
-                Column(Modifier.clearAndSetSemantics { contentDescription = "$name: ${if (chance == null) "working it out" else text}" }) {
+                val text = chance?.let { closeness(i, it) }
+                Column(Modifier.clearAndSetSemantics { contentDescription = "$name: ${text ?: "working it out"}" }) {
                     Row {
                         Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(text)
+                        Text(text ?: "…")
                     }
                     LinearProgressIndicator({ chance?.toFloat() ?: 0f }, Modifier.fillMaxWidth().padding(top = 4.dp), color = Accent.BLUE.color)
                 }
@@ -555,44 +536,32 @@ private fun AccuseScreen(game: Game, knowledge: Knowledge) {
     }
 }
 
-/** Enters a new suggestion, or changes the one with this [number]; [knowledge] then leaves out the old version. */
+/** Enters a new suggestion, or changes the one with this [number]. */
 @Composable
-private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null, onSave: (Suggestion) -> Unit) {
-    var entered by rememberSaveable { mutableStateOf(if (number == null) Draft() else Draft(game.suggestions[number - 1])) }
-    // Until something is entered, whose turn it is follows any change to the history.
-    val draft = if (entered.suggester == null) entered.suggestedBy(game.nextSuggester) else entered
-    val suggestion = draft.suggestion(game.hand)
-    val showable = draft.showable(game.hand)
-
-    // Only a warning: the mistake may be in an earlier entry. The banner covers entries that already clash.
-    val clash = remember(game, knowledge, suggestion) {
-        if (suggestion == null || knowledge.conflict) null
-        else if (number == null) Knowledge(game + suggestion, unsaved = game.suggestions.size + 1).contradiction
-        else Knowledge(game.with(number, suggestion), unsaved = number).contradiction
-    }
+private fun SuggestScreen(knowledge: Knowledge, number: Int? = null, onSave: (Game) -> Unit) {
+    val game = knowledge.game
+    val drafting = remember(knowledge, number) { Drafting(knowledge, number) }
+    var entered by rememberSaveable { mutableStateOf(drafting.start) }
+    val checked = remember(drafting, entered) { drafting.check(entered) }
+    val draft = checked.draft
 
     Form(
         action = "Save",
-        enabled = suggestion != null,
-        onAction = { onSave(suggestion!!) },
-        hint = draft.cards.filter { !knowledge.status(it).doubtful }.mapNotNull(knowledge::fact)
-            .takeIf { it.isNotEmpty() }?.joinToString(prefix = "Already known: "),
-        warning = when {
-            clash != null -> "This doesn't fit: $clash"
-            draft.sawOne && draft.cards.size == 3 && showable.isEmpty() -> "You hold all three cards, so nobody could disprove it."
-            else -> null
-        },
+        enabled = checked.saved != null,
+        onAction = { onSave(checked.saved!!) },
+        hint = checked.hint,
+        warning = checked.warning,
     ) {
         Section("Who suggested?", accent = Accent.BLUE) {
             Chips(game.players.indices.toList(), { it == draft.suggester }, { game.players[it] }, accent = Accent.BLUE) { entered = draft.suggestedBy(it) }
         }
         game.cardSet.categories.forEachIndexed { i, (title, options) ->
             Section(title.dropLast(1), CATEGORY_ICONS[i], CATEGORY_ACCENTS[i]) {
-                CardChips(knowledge, options, draft.picks[i], CATEGORY_ACCENTS[i]) { entered = draft.pick(i, it) }
+                CardChips(drafting.known, options, draft.picks[i], CATEGORY_ACCENTS[i]) { entered = draft.pick(i, it) }
             }
         }
         if (number == null && draft.suggester == ME) {
-            Recommendations(knowledge, draft) { cards -> entered = cards.foldIndexed(draft) { i, new, card -> new.pick(i, card) } }
+            Recommendations(drafting.known, draft) { cards -> entered = cards.foldIndexed(draft) { i, new, card -> new.pick(i, card) } }
         }
         draft.suggester?.let { from ->
             Section("Who disproved it?", accent = Accent.BLUE) {
@@ -607,34 +576,32 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null,
                 }
             }
         }
-        if (showable.isNotEmpty()) {
+        if (checked.showable.isNotEmpty()) {
             Section("Which card did you see?", accent = Accent.PINK) {
-                Chips(showable, { it == draft.shown }, { it }, accent = Accent.PINK) { entered = draft.saw(it) }
+                Chips(checked.showable, { it == draft.shown }, { it }, accent = Accent.PINK) { entered = draft.saw(it) }
             }
         }
     }
 }
 
-private const val RECOMMENDED = 3
-
 /** The guesses that should tell me most, in the picked room if there is one. */
 @Composable
 private fun Recommendations(knowledge: Knowledge, draft: Draft, onPick: (List<String>) -> Unit) {
-    val all by produceState<List<Recommendation>?>(null, knowledge) {
+    val advice by produceState<Advice?>(null, knowledge) {
         value = withContext(Dispatchers.Default) { recommend(knowledge) }
     }
     val room = draft.picks.last()
-    val best = all?.filter { (room == null || it.cards.last() == room) && it.gain >= 0.005 }?.take(RECOMMENDED)
+    val best = (advice as? Advice.Guesses)?.best(room).orEmpty()
     Section(if (room == null) "Recommended in any room" else "Recommended in $room", accent = Accent.VIOLET) {
-        val note = when {
-            knowledge.conflict -> "Fix the contradiction first."
-            best == null -> "Working it out…"
-            all!!.isEmpty() -> "You know the solution, so make your accusation!"
-            best.isEmpty() -> "No guess here should tell you anything new."
-            else -> "% = how much of what's still unknown it should clear up. Tap one to fill it in."
+        val note = when (advice) {
+            null -> "Working it out…"
+            Advice.Contradiction -> "Fix the contradiction first."
+            Advice.Solved -> "You know the solution, so make your accusation!"
+            is Advice.Guesses -> if (best.isEmpty()) "No guess here should tell you anything new."
+            else "% = how much of what's still unknown it should clear up. Tap one to fill it in."
         }
         Text(note, style = MaterialTheme.typography.bodySmall)
-        if (!knowledge.conflict) best?.forEach { (cards, gain) ->
+        best.forEach { (cards, gain) ->
             val selected = draft.picks == cards
             val colors = MaterialTheme.colorScheme
             Row(
@@ -659,15 +626,13 @@ private fun HistoryScreen(game: Game, knowledge: Knowledge, onChange: (Game) -> 
 
     editing?.let { number ->
         BackHandler { editing = null }
-        // Leaves out the old version, so its own claims don't show up as already known.
-        val others = remember(game, number) { Knowledge(game.without(number)) }
         Column {
             Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Edit #$number", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                 TextButton({ editing = null }) { Text("Cancel") }
             }
-            SuggestScreen(game, others, number) { new ->
-                onChange(game.with(number, new))
+            SuggestScreen(knowledge, number) {
+                onChange(it)
                 editing = null
             }
         }

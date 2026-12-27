@@ -10,6 +10,8 @@ class RecommendTest {
     private fun game(vararg s: Suggestion) =
         Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), hand, s.toList(), sizes = listOf(6, 6, 6))
 
+    private fun guesses(game: Game) = (recommend(Knowledge(game)) as Advice.Guesses).all
+
     @Test fun samplesMatchTheExactChances() {
         val game = game(Suggestion(1, listOf("Chef White", "Dagger", "Lounge"), 2), Suggestion(2, listOf("Chef White", "Wrench", "Ballroom"), 1))
         val k = Knowledge(game)
@@ -25,7 +27,7 @@ class RecommendTest {
     }
 
     @Test fun guessingOnlyMyOwnCardsTellsNothing() {
-        val all = recommend(Knowledge(game()))
+        val all = guesses(game())
         assertEquals(6 * 6 * 9, all.size)
         assertEquals(0.0, all.single { it.cards == listOf("Mayor Green", "Rope", "Hall") }.gain, 1e-9)
         assertTrue(all.first().gain > 0.05)
@@ -34,7 +36,7 @@ class RecommendTest {
     @Test fun bestGuessIsolatesWhatIsLeftToSolve() {
         // Nobody had these, and the Rope is mine, so only the weapon is open.
         val game = game(Suggestion(ME, listOf("Chef White", "Rope", "Ballroom"), null))
-        val (suspect, weapon, room) = recommend(Knowledge(game)).first().cards
+        val (suspect, weapon, room) = guesses(game).first().cards
         assertTrue(weapon != "Rope")
         assertTrue(suspect, suspect in hand + "Chef White") // nobody can show it instead of the weapon
         assertTrue(room, room in hand + "Ballroom")
@@ -42,8 +44,16 @@ class RecommendTest {
 
     @Test fun nothingToRecommendOnceSolvedOrContradictory() {
         val solved = game(Suggestion(ME, listOf("Chef White", "Dagger", "Ballroom"), null))
-        assertEquals(emptyList<Recommendation>(), recommend(Knowledge(solved)))
+        assertEquals(Advice.Solved, recommend(Knowledge(solved)))
         val wrong = game(Suggestion(1, listOf("Chef White", "Rope", "Ballroom"), null)) // the Rope is mine
-        assertEquals(emptyList<Recommendation>(), recommend(Knowledge(wrong)))
+        assertEquals(Advice.Contradiction, recommend(Knowledge(wrong)))
+    }
+
+    @Test fun bestGuessesAreFewUsefulAndInTheRoom() {
+        fun guess(room: String, gain: Double) = Recommendation(listOf("Chef White", "Dagger", room), gain)
+        val guesses = Advice.Guesses(listOf(0.4, 0.3, 0.2, 0.1).map { guess("Hall", it) } + guess("Study", 0.05) + guess("Library", 0.004))
+        assertEquals(listOf(0.4, 0.3, 0.2), guesses.best(null).map { it.gain })
+        assertEquals(listOf(guess("Study", 0.05)), guesses.best("Study"))
+        assertTrue(guesses.best("Library").isEmpty())
     }
 }

@@ -11,9 +11,70 @@ fun Game.has(player: Int, card: String) = "${name(player)} ${if (player == ME) "
 
 fun Game.lacks(player: Int, card: String) = "${name(player)} ${if (player == ME) "don't" else "doesn't"} have $card"
 
+fun Game.mayHave(player: Int, card: String) = "${name(player)} may have $card"
+
 fun solutionIs(card: String) = "$card is the solution"
 
-val CardStatus.question get() = if (doubtful) "?" else ""
+fun solutionIsNot(card: String) = "$card isn't the solution"
+
+fun solutionMayBe(card: String) = "$card may be the solution"
+
+/** The reason for anything the rules can't explain. */
+const val COUNTED = "No other way of dealing the cards fits all the entries together."
+
+/** What is known about something still open: its [chance], and the numbers of the disproofs [pointing] at it. */
+fun openReason(chance: Double?, pointing: List<Int> = emptyList()): String = listOfNotNull(
+    if (chance == null) "The entries contradict each other, so there are no chances to show." else "That's true in ${share(chance)} of the deals that fit.",
+    "It may be the card shown in ${numbers(pointing)}.".takeIf { pointing.isNotEmpty() },
+).joinToString(" ")
+
+/** "#1, #2 or #3". */
+private fun numbers(entries: List<Int>) = either(entries.map { "#$it" })
+
+/** The contradiction and where to look for the mistake, or null if there is none. */
+fun Knowledge.advice(): String? = contradiction?.let {
+    val where = if (suspects.isEmpty()) "No single suggestion explains this. Check several, and your hand (Edit setup in the menu)."
+    else "Check ${numbers(suspects)} in History."
+    "$it\n$where"
+}
+
+val CardStatus.question get() = question(doubtful)
+
+private fun question(doubtful: Boolean) = if (doubtful) "?" else ""
+
+/** What the grid shows. The holder is circled, so that needs no more than a "?" if in doubt. */
+val Mark.symbol: String
+    get() = when {
+        holds == true -> question(doubtful)
+        holds == false -> "✗${question(doubtful)}"
+        chance != null -> share(chance)
+        else -> "·"
+    }
+
+/** The [symbol] for screen readers. */
+val Mark.spoken: String
+    get() {
+        val certainty = if (doubtful) "in doubt" else "certain"
+        return when {
+            holds == true -> "$certainty, holds it"
+            holds == false -> "$certainty, does not hold it"
+            chance != null -> "uncertain, ${share(chance)}"
+            else -> "unknown"
+        }
+    }
+
+/** The card and how the grid marks its name, for screen readers, or null if it doesn't. */
+fun CardStatus.spoken(card: String): String? = when {
+    this is CardStatus.Solution -> if (doubtful) "$card, in doubt, may be the solution" else "$card, solution"
+    this is CardStatus.Held && !doubtful -> "$card, not the solution"
+    else -> null
+}
+
+/** What the grid shows for the chance of an open card being the solution. */
+fun solutionSymbol(chance: Double) = if (chance == 0.0) "✗" else share(chance)
+
+/** The [solutionSymbol] for screen readers. */
+fun solutionSpoken(chance: Double) = if (chance == 0.0) "can't be the solution" else "${share(chance)} chance of being the solution"
 
 /** What follows about a card, as a sentence, or null if it is still open. */
 fun Knowledge.fact(card: String): String? = when (val status = status(card)) {
@@ -78,3 +139,12 @@ fun badges(players: List<String>): List<String> = players.mapIndexed { i, name -
 
 /** A [share] that may be tiny. */
 fun odds(chance: Double) = if (chance < 0.01) "Under 1%" else share(chance)
+
+val Accusation.verdict get() = if (chance == 1.0) "Certain. Make your accusation!" else "${odds(chance)} likely to be right"
+
+/** How likely the player would be to accuse correctly. Only my own chance is exact. */
+fun closeness(player: Int, chance: Double) = when {
+    player != ME -> "About ${odds(chance).lowercase()}"
+    chance == 1.0 -> "Certain"
+    else -> odds(chance)
+}
