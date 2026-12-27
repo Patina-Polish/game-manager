@@ -140,6 +140,36 @@ class TrackerUiTest {
     }
 
     @Test
+    fun setupCanBeCorrectedMidGame() {
+        val hand = setOf("Rope", "Hall", "Study", "Kitchen", "Library", "Lounge")
+        val guess = Suggestion(1, listOf("Miss Scarlett", "Dagger", "Ballroom"), null)
+        var game by mutableStateOf<Game?>(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), hand, listOf(guess)))
+        rule.setContent { TrackerApp(game) { game = it } }
+        rule.onAllNodesWithContentDescription("chance of being the solution", substring = true).onFirst().assertExists()
+
+        fun edit() {
+            rule.onNodeWithContentDescription("More options").performClick()
+            rule.onNodeWithText("Edit setup").performClick()
+        }
+        edit()
+        rule.onNodeWithText("Lounge").performScrollTo().performClick()
+        rule.onNodeWithText("Save").assertIsNotEnabled() // one card short
+        rule.onNodeWithText("Cancel").performClick()
+        rule.runOnIdle { assertEquals(hand, game!!.hand) }
+
+        edit()
+        rule.onAllNodesWithText("Remove").assertCountEquals(1) // Ann is in a guess
+        rule.onNodeWithContentDescription("Move player 3 up").performScrollTo().performClick()
+        listOf("Lounge", "Wrench").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        rule.onNodeWithText("Save").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("Me", "Bob", "Ann"), game!!.players)
+            assertEquals(hand - "Lounge" + "Wrench", game!!.hand)
+            assertEquals(listOf(guess.copy(suggester = 2)), game!!.suggestions)
+        }
+    }
+
+    @Test
     fun suggestionThatDoesNotFitIsWarnedAboutButCanBeSaved() {
         var game by mutableStateOf<Game?>(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope")))
         rule.setContent { TrackerApp(game) { game = it } }

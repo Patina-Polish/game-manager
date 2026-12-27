@@ -315,6 +315,50 @@ class KnowledgeTest {
         }
     }
 
+    @Test fun solutionChancesShareOutEachCategory() {
+        val start = Knowledge(game(hand = setOf("Rope", "Hall", "Study", "Library")))
+        assertEquals(1.0 / 5, start.solutionChance("Dagger")!!, 1e-9)
+        assertEquals(1.0 / 6, start.solutionChance("Kitchen")!!, 1e-9)
+        assertNull(start.solutionChance("Rope")) // mine
+
+        val k = Knowledge(game(Suggestion(ann, cards, bob), Suggestion(bob, listOf("Mayor Green", "Dagger", "Hall"), cat)))
+        for ((_, category) in CardSet.CLASSIC.categories) {
+            assertEquals(1.0, category.sumOf { k.solutionChance(it) ?: 0.0 }, 1e-9)
+        }
+        assertTrue(k.solutionChance("Rope")!! < k.solutionChance("Wrench")!!) // Bob may have shown the Rope
+    }
+
+    @Test fun cardCanBeRuledOutBeforeItsHolderIsKnown() {
+        val two = Deals(
+            listOf(listOf("a", "b", "c")), emptyList(),
+            mapOf("a" to listOf(1, 2), "b" to listOf(1, 2, SOLUTION), "c" to listOf(1, 2, SOLUTION)), emptyList(),
+        )
+        assertEquals(0.0, two.share(SOLUTION, "a"), 0.0)
+        assertNull(two.certain(1, "a"))
+    }
+
+    @Test fun solutionChancesIgnoreSuspects() {
+        val evidence = Suggestion(ann, listOf("Miss Scarlett", "Dagger", "Kitchen"), bob)
+        val wrong = Suggestion(ann, listOf("Mayor Green", "Rope", "Study"), null) // but the Study is mine
+        val k = Knowledge(game(evidence, wrong))
+        assertEquals(listOf(2), k.suspects)
+        assertEquals(Knowledge(game(evidence)).solutionChance("Dagger")!!, k.solutionChance("Dagger")!!, 1e-9)
+    }
+
+    @Test fun suggestionsFollowTheirPlayersToNewSeats() {
+        val old = game(Suggestion(ann, cards, cat), Suggestion(ME, cards, bob, "Rope"), Suggestion(cat, cards, null))
+        // Cat moves ahead of Ann, Bob is renamed and Dan joins.
+        val new = old.reseat(listOf("Me", "Cat", "Ann", "Rob", "Dan"), listOf(ME, cat, ann, bob, null), setOf("Hall"), 1)
+        assertEquals(
+            listOf(Suggestion(2, cards, 1), Suggestion(ME, cards, 3, "Rope"), Suggestion(1, cards, null)),
+            new.suggestions,
+        )
+        assertEquals(setOf("Hall"), new.hand)
+        assertEquals(1, new.firstDealt)
+        assertTrue(old.mentions(cat))
+        assertFalse(game(Suggestion(ann, cards, null)).mentions(bob))
+    }
+
     /** Written before [Game.firstDealt] existed. */
     @Test fun olderSavesStillLoad() {
         val bytes = java.util.Base64.getDecoder().decode(OLD_SAVE)

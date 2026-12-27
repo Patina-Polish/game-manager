@@ -56,28 +56,44 @@ private val CardSet.icon
 
 @Composable
 fun TrackerApp(game: Game?, onChange: (Game?) -> Unit) {
-    if (game == null) SetupScreen(onChange) else GameScreen(game, onChange)
+    if (game == null) SetupScreen(onSave = onChange) else GameScreen(game, onChange)
 }
 
+/** Starts a game, or corrects the setup of [old]. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SetupScreen(onStart: (Game) -> Unit) {
-    var cardSet by rememberSaveable { mutableStateOf(CardSet.CLASSIC) }
-    var others by rememberSaveable { mutableStateOf(listOf("", "")) }
-    var hand by rememberSaveable { mutableStateOf(listOf<String>()) }
-    var firstDealt by rememberSaveable { mutableStateOf<Int?>(null) }
+private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (Game) -> Unit) {
+    var cardSet by rememberSaveable { mutableStateOf(old?.cardSet ?: CardSet.CLASSIC) }
+    // Each name with the player's index in the old game, if they were in it.
+    var others by rememberSaveable {
+        mutableStateOf(old?.players?.mapIndexed { i, name -> name to i as Int? }?.drop(1) ?: listOf("" to null, "" to null))
+    }
+    var hand by rememberSaveable { mutableStateOf(old?.hand.orEmpty().toList()) }
+    var firstDealt by rememberSaveable { mutableStateOf(old?.firstDealt) }
 
-    val players = listOf("Me") + others.map { it.trim() }
+    val players = listOf("Me") + others.map { it.first.trim() }
     val namesOk = players.none { it.isEmpty() } && players.distinctBy { it.lowercase() }.size == players.size
     val uneven = handSizes(players.size, null).size > 1
     val first = firstDealt.takeIf { uneven }
     val expected = handSizes(players.size, first).map { it[ME] }.distinct().sorted()
 
-    Scaffold(topBar = { TopAppBar({ Text("New game") }) }) { padding ->
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (old == null) "New game" else "Edit setup") },
+                actions = { if (old != null) TextButton(onCancel) { Text("Cancel") } },
+            )
+        },
+    ) { padding ->
         Form(
-            action = "Start",
+            action = if (old == null) "Start" else "Save",
             enabled = namesOk && hand.size in expected,
-            onAction = { onStart(Game(cardSet, players, hand.toSet(), firstDealt = first)) },
+            onAction = {
+                onSave(
+                    old?.reseat(players, listOf(ME) + others.map { it.second }, hand.toSet(), first)
+                        ?: Game(cardSet, players, hand.toSet(), firstDealt = first),
+                )
+            },
             modifier = Modifier.padding(padding).consumeWindowInsets(padding).imePadding(),
             hint = when {
                 !namesOk -> "Give every player a different name."
@@ -86,28 +102,38 @@ private fun SetupScreen(onStart: (Game) -> Unit) {
                 else -> null
             },
         ) {
-            Section("Card set") {
+            if (old == null) Section("Card set") {
                 Chips(CardSet.entries, { it == cardSet }, { it.title }, { it.icon }) {
                     if (it != cardSet) hand = emptyList()
                     cardSet = it
                 }
             }
             Section("Other players, in turn order after you") {
-                others.forEachIndexed { i, name ->
+                others.forEachIndexed { i, (name, seat) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = name,
-                            onValueChange = { new -> others = others.toMutableList().also { it[i] = new } },
+                            onValueChange = { new -> others = others.toMutableList().also { it[i] = new to seat } },
                             label = { Text("Player ${i + 2}") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
-                        if (others.size > 1) {
+                        if (i > 0) {
+                            IconButton({
+                                others = others.toMutableList().also { it.add(i - 1, it.removeAt(i)) }
+                                // others[i] is player i + 1
+                                firstDealt = when (firstDealt) { i -> i + 1; i + 1 -> i; else -> firstDealt }
+                            }) { Text("↑", Modifier.semantics { contentDescription = "Move player ${i + 2} up" }) }
+                        }
+                        if (others.size > 1 && (seat == null || old?.mentions(seat) != true)) {
                             TextButton({ others = others.filterIndexed { j, _ -> j != i }; firstDealt = null }) { Text("Remove") }
                         }
                     }
                 }
-                if (players.size < MAX_PLAYERS) TextButton({ others = others + "" }) { Text("Add player") }
+                if (old != null && others.any { (_, seat) -> seat != null && old.mentions(seat) }) {
+                    Text("Players who are in a guess can't be removed.", style = MaterialTheme.typography.bodySmall)
+                }
+                if (players.size < MAX_PLAYERS) TextButton({ others = others + ("" to null) }) { Text("Add player") }
             }
             if (uneven) {
                 Section("Who was dealt the first card?") {
@@ -132,6 +158,7 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Tab.GRID) }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmNew by rememberSaveable { mutableStateOf(false) }
+    var editingSetup by rememberSaveable { mutableStateOf(false) }
     val knowledge = remember(game) { Knowledge(game) }
     // Keeps a half-entered suggestion while another tab is showing.
     val tabStates = rememberSaveableStateHolder()
@@ -154,6 +181,17 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
         }
     }
 
+    if (editingSetup) {
+        BackHandler { editingSetup = false }
+        SetupScreen(game, onCancel = { editingSetup = false }) {
+            // Half-entered guesses refer to players by seat, which may have changed.
+            Tab.entries.forEach(tabStates::removeState)
+            onChange(it)
+            editingSetup = false
+        }
+        return
+    }
+
     BackHandler(tab != Tab.GRID) { open(Tab.GRID) }
 
     Scaffold(
@@ -165,6 +203,11 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
                     Box {
                         IconButton({ menuOpen = true }) { Icon(painterResource(R.drawable.ic_more_vert), "More options") }
                         DropdownMenu(menuOpen, { menuOpen = false }) {
+                            DropdownMenuItem({ Text("Edit setup") }, {
+                                menuOpen = false
+                                snackbar.currentSnackbarData?.dismiss()
+                                editingSetup = true
+                            })
                             DropdownMenuItem({ Text("New game") }, { menuOpen = false; confirmNew = true })
                         }
                     }
@@ -186,7 +229,7 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
     ) { padding ->
         Column(Modifier.padding(padding)) {
             knowledge.contradiction?.let { contradiction ->
-                val advice = if (knowledge.suspects.isEmpty()) "No single suggestion explains this. Check several, and your hand."
+                val advice = if (knowledge.suspects.isEmpty()) "No single suggestion explains this. Check several, and your hand (Edit setup in the menu)."
                 else "Check ${either(knowledge.suspects.map { "#$it" })} in History."
                 Text(
                     "$contradiction\n$advice",
@@ -218,6 +261,10 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
     Column {
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
             Spacer(Modifier.weight(2.2f))
+            Text(
+                "★", Modifier.weight(1f).semantics { contentDescription = "Chance of being the solution" },
+                textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium,
+            )
             game.players.forEach {
                 Text(
                     it, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -248,6 +295,7 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
                             fontWeight = if (solved) FontWeight.Bold else null,
                             style = MaterialTheme.typography.bodyMedium,
                         )
+                        SolutionChance(card, knowledge.solutionChance(card), Modifier.weight(1f))
                         game.players.forEachIndexed { i, name ->
                             Cell(name, card, knowledge.holds(i, card), knowledge.chance(i, card), knowledge.isDoubtful(i, card), onSolution, Modifier.weight(1f))
                         }
@@ -259,10 +307,22 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
         val anyDoubt = game.cardSet.categories.any { (_, cards) -> cards.any { card -> game.players.indices.any { knowledge.isDoubtful(it, card) } } }
         Text(
             (if (anyDoubt) "? in doubt, rests on a guess to check\n" else "") +
-                "○ has it   ✗ doesn't   · unknown   dashed % = chance they have it\n★ green row = solution   crossed-out name = not the solution",
+                "○ has it   ✗ doesn't   · unknown   dashed % = chance they have it\n★ column = chance it's the solution\n★ green row = solution   crossed-out name = not the solution",
             Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium,
         )
     }
+}
+
+/** Empty once the card is settled, since its name then says so. */
+@Composable
+private fun SolutionChance(card: String, chance: Double?, modifier: Modifier) {
+    if (chance == null) return Spacer(modifier)
+    val (text, description) =
+        if (chance == 0.0) "✗" to "can't be the solution" else percent(chance).let { it to "$it chance of being the solution" }
+    Text(
+        text, modifier.clearAndSetSemantics { contentDescription = "$card: $description" },
+        textAlign = TextAlign.Center, maxLines = 1, style = MaterialTheme.typography.labelLarge,
+    )
 }
 
 // Fixed colors: a monochrome system theme would make every theme color look alike.

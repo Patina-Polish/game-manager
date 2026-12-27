@@ -45,6 +45,18 @@ data class Game(
     fun with(number: Int, s: Suggestion) = copy(suggestions = suggestions.mapIndexed { i, old -> if (i + 1 == number) s else old })
     fun without(vararg numbers: Int) = copy(suggestions = suggestions.filterIndexed { i, _ -> i + 1 !in numbers })
 
+    /** Whether any suggestion involves the player, who then can't be removed. */
+    fun mentions(player: Int) = suggestions.any { it.suggester == player || it.disprover == player }
+
+    /** Corrects the setup. [seats]: each new player's old index, or null if they are new. Suggestions follow their players. */
+    fun reseat(players: List<String>, seats: List<Int?>, hand: Set<String>, firstDealt: Int?): Game {
+        fun moved(old: Int) = seats.indexOf(old).also { require(it >= 0) { "Player $old is in a suggestion" } }
+        return copy(
+            players = players, hand = hand, firstDealt = firstDealt,
+            suggestions = suggestions.map { it.copy(suggester = moved(it.suggester), disprover = it.disprover?.let(::moved)) },
+        )
+    }
+
     private companion object { const val serialVersionUID = 1L }
 }
 
@@ -200,6 +212,13 @@ class Knowledge(private val game: Game) {
         if (holds(player, card) != null || !settled.pointsAt(player, card)) return null
         return settled.counted?.share(player, card)
     }
+
+    /**
+     * The chance (0..1) that an open card is the solution, or null if it isn't open or no deal fits. Exactly 0 means it
+     * can't be, though its holder is unknown. Leaves out the suspects while the entries contradict each other.
+     */
+    fun solutionChance(card: String): Double? =
+        if (status(card) != CardStatus.Open) null else settled.counted?.share(SOLUTION, card)
 
     private fun pointsAt(player: Int, card: String) =
         holds(player, card) == null && entries.any { it.suggestion.disprover == player && it.outcome is Outcome.Maybe && card in it.outcome.cards }
