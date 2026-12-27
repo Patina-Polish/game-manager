@@ -96,4 +96,46 @@ class TrackerUiTest {
         rule.onNodeWithText("Suggest").performClick()
         rule.onNodeWithText("Worked out", substring = true).assertDoesNotExist()
     }
+
+    @Test
+    fun marksRestingOnASuspectAreQuestioned() {
+        val nobody = Suggestion(ME, listOf("Chef White", "Rope", "Study"), null)
+        val annShowed = Suggestion(ME, listOf("Miss Scarlett", "Rope", "Hall"), 1, "Rope")
+        val bobShowed = Suggestion(ME, listOf("Colonel Mustard", "Dagger", "Hall"), 2, "Dagger")
+        val hand = setOf("Study")
+        rule.setContent { TrackerApp(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), hand, listOf(nobody, annShowed, bobShowed))) {} }
+        rule.onNodeWithText("★? Rope").assertExists()
+        rule.onNodeWithContentDescription("Bob, Rope: in doubt, does not hold it").assertExists()
+        rule.onNodeWithContentDescription("Bob, Dagger: certain, holds it").assertExists()
+        rule.onNodeWithText("? in doubt", substring = true).assertExists()
+
+        rule.onNodeWithText("Suggest").performClick()
+        rule.onNodeWithContentDescription("In doubt: Rope is the solution").performScrollTo().performClick()
+        rule.onNodeWithText("Already known", substring = true).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Bob has Dagger").performScrollTo().performClick()
+        rule.onNodeWithText("Already known: Bob has Dagger").assertExists()
+
+        rule.onNodeWithText("History").performClick()
+        rule.onAllNodesWithText("Rope ★?").onFirst().assertExists()
+    }
+
+    @Test
+    fun setupAsksWhoWasDealtFirstOnlyWhenUneven() {
+        var game by mutableStateOf<Game?>(null)
+        rule.setContent { TrackerApp(game) { game = it } }
+        rule.onNodeWithText("Player 2").performTextInput("Ann")
+        rule.onNodeWithText("Player 3").performTextInput("Bob")
+        rule.onNodeWithText("Who was dealt the first card?").assertDoesNotExist() // six each
+
+        rule.onNodeWithText("Add player").performScrollTo().performClick()
+        rule.onAllNodesWithText("Player 4").onFirst().performScrollTo().performTextInput("Cat")
+        listOf("Rope", "Hall", "Study", "Kitchen").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        rule.onNodeWithText("Start").assertIsEnabled() // four or five
+        rule.onAllNodesWithText("Me").onLast().performScrollTo().performClick()
+        rule.onNodeWithText("You should have 5 cards.").assertExists()
+        rule.onNodeWithText("Start").assertIsNotEnabled()
+        rule.onNodeWithText("Library").performScrollTo().performClick()
+        rule.onNodeWithText("Start").performClick()
+        rule.runOnIdle { assertEquals(ME, game!!.firstDealt) }
+    }
 }

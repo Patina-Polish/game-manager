@@ -9,6 +9,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.ObjectInputStream
 import java.io.ObjectOutputStream
+import kotlin.random.Random
 
 class KnowledgeTest {
     private val ann = 1
@@ -18,6 +19,9 @@ class KnowledgeTest {
 
     private fun game(vararg s: Suggestion, hand: Set<String> = setOf("Study")) =
         Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob", "Cat"), hand, s.toList())
+
+    private fun solution(k: Knowledge) =
+        CardSet.CLASSIC.categories.flatMap { it.second }.filter { k.status(it) is CardStatus.Solution }.toSet()
 
     @Test fun cardSetsAreComplete() = CardSet.entries.forEach { set ->
         assertEquals(listOf(6, 6, 9), set.categories.map { it.second.size })
@@ -29,7 +33,7 @@ class KnowledgeTest {
         assertEquals(true, k.holds(bob, "Rope"))
         assertEquals(false, k.holds(cat, "Rope"))
         assertNull(k.holds(bob, "Library"))
-        assertNull(k.confidence(bob, "Library"))
+        assertNull(k.chance(bob, "Library"))
         cards.forEach { assertEquals(false, k.holds(ann, it)) } // Ann passed
     }
 
@@ -37,15 +41,16 @@ class KnowledgeTest {
         val s = Suggestion(ann, cards, bob)
         val three = Knowledge(game(s))
         assertNull(three.holds(bob, "Rope"))
-        assertEquals(1.0 / 3, three.confidence(bob, "Rope")!!, 1e-9)
+        assertEquals(Outcome.Maybe(cards), three.entries.single().outcome)
 
         val two = Knowledge(game(s, hand = setOf("Library")))
-        assertEquals(listOf("Chef White", "Rope"), two.possible(s))
-        assertEquals(0.5, two.confidence(bob, "Rope")!!, 1e-9)
+        assertEquals(Outcome.Maybe(listOf("Chef White", "Rope")), two.entries.single().outcome)
+        assertTrue(two.chance(bob, "Rope")!! > three.chance(bob, "Rope")!!)
 
         val one = Knowledge(game(s, hand = setOf("Library", "Rope")))
         assertEquals(true, one.holds(bob, "Chef White"))
-        assertNull(one.confidence(bob, "Chef White"))
+        assertNull(one.chance(bob, "Chef White"))
+        assertEquals(Outcome.Holds(listOf("Chef White"), emptyList()), one.entries.single().outcome)
     }
 
     @Test fun laterFactNarrowsEarlierDisproof() {
@@ -60,17 +65,81 @@ class KnowledgeTest {
 
     @Test fun disproofByKnownHolderAddsNothing() {
         val k = Knowledge(game(Suggestion(ME, cards, bob, "Rope"), Suggestion(ann, cards, bob)))
-        assertNull(k.confidence(bob, "Library"))
+        assertNull(k.chance(bob, "Library"))
     }
 
-    @Test fun highestShareWins() {
+    /** Expected values come from a separate simulation of 400,000 random deals each. */
+    @Test fun chanceClimbsAsEvidenceBuildsUp() {
+        val hand = setOf("Professor Plum", "Wrench", "Study", "Library", "Billiard Room")
+        val evidence = listOf(
+            Suggestion(ann, listOf("Miss Scarlett", "Candlestick", "Hall"), bob),
+            Suggestion(ann, listOf("Miss Scarlett", "Dagger", "Lounge"), bob),
+            Suggestion(ann, listOf("Miss Scarlett", "Lead Pipe", "Dining Room"), bob),
+        )
+        listOf(0.406, 0.628, 0.846).forEachIndexed { i, expected ->
+            val k = Knowledge(game(*evidence.take(i + 1).toTypedArray(), hand = hand).copy(firstDealt = ME))
+            assertEquals(expected, k.chance(bob, "Miss Scarlett")!!, 0.005)
+            assertNull(k.chance(bob, "Kitchen")) // nothing points at it
+            assertNull(k.chance(cat, "Miss Scarlett"))
+        }
+    }
+
+    @Test fun handSizesFollowTheFirstCardDealt() {
+        assertEquals(listOf(listOf(6, 6, 6)), handSizes(3, null))
+        assertEquals(listOf(listOf(4, 5, 5, 4)), handSizes(4, 1))
+        assertEquals(listOf(listOf(4, 4, 3, 3, 4)), handSizes(5, 4)) // wraps around the table
+        assertEquals(4, handSizes(4, null).size)
+    }
+
+    private val sixPlayers = Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob", "Cat", "Dan", "Eve"), setOf("Study", "Library", "Hall"))
+    private fun annShows(card: String, i: Int) = Suggestion(ME, listOf(CardSet.CLASSIC.suspects[i], CardSet.CLASSIC.weapons[i], card), ann, card)
+
+    @Test fun aFullHandRulesOutEverythingElse() {
+        val shown = listOf("Kitchen", "Lounge", "Ballroom").mapIndexed { i, card -> annShows(card, i) }
+        val k = Knowledge(sixPlayers.copy(suggestions = shown))
+        assertEquals(false, k.holds(ann, "Rope"))
+        assertNull(Knowledge(sixPlayers.copy(suggestions = shown.take(2))).holds(ann, "Rope"))
+
+        // A fourth card can't fit in her hand of three.
+        val tooMany = Knowledge(sixPlayers.copy(suggestions = shown + annShows("Conservatory", 3)))
+        assertEquals("No way of dealing the cards fits all of these entries.", tooMany.contradiction)
+        assertEquals(listOf(1, 2, 3, 4), tooMany.suspects)
+    }
+
+    @Test fun chancesIgnoreSuspects() {
+        val evidence = Suggestion(ann, listOf("Miss Scarlett", "Dagger", "Hall"), bob)
+        val clash = arrayOf(Suggestion(ME, cards, bob, "Rope"), Suggestion(ME, cards, cat, "Rope"))
+        val k = Knowledge(game(evidence, *clash))
+        assertEquals(listOf(2, 3), k.suspects)
+        assertEquals(Knowledge(game(evidence)).chance(bob, "Dagger")!!, k.chance(bob, "Dagger")!!, 1e-9)
+    }
+
+    @Test fun entriesReadEachSuggestion() {
         val k = Knowledge(
             game(
-                Suggestion(ann, cards, bob),
-                Suggestion(ann, listOf("Mayor Green", "Rope", "Study"), bob),
+                Suggestion(ME, cards, bob, "Rope"),
+                Suggestion(ann, listOf("Mayor Green", "Dagger", "Study"), ME),
+                Suggestion(bob, listOf("Mayor Green", "Dagger", "Hall"), null),
+                Suggestion(ME, cards, cat, "Rope"),
             )
         )
-        assertEquals(0.5, k.confidence(bob, "Rope")!!, 1e-9)
+        assertEquals(listOf(1, 2, 3, 4), k.entries.map { it.number })
+        assertEquals(listOf(1, 4), k.entries.filter { it.suspect }.map { it.number })
+        assertEquals(
+            listOf(Outcome.Shown("Rope", true), Outcome.Mine, Outcome.Undisproved, Outcome.Shown("Rope", true)),
+            k.entries.map { it.outcome },
+        )
+        val impossible = Knowledge(game(Suggestion(ann, cards, bob), hand = cards.toSet()))
+        assertEquals(Outcome.Impossible, impossible.entries.single().outcome)
+    }
+
+    @Test fun suggestionsAreChangedByNumber() {
+        val a = Suggestion(ME, cards, bob, "Rope")
+        val b = Suggestion(ann, cards, null)
+        val g = game(a, b)
+        assertEquals(listOf(b), g.without(1).suggestions)
+        assertEquals(listOf(a, a), g.with(2, a).suggestions)
+        assertEquals(listOf(a, b, a), g.plus(a).suggestions)
     }
 
     @Test fun passersWrapAroundTheTable() {
@@ -79,24 +148,65 @@ class KnowledgeTest {
     }
 
     @Test fun undisprovedSuggestionSolvesOnlyCardsTheSuggesterCannotHold() {
-        assertEquals(cards.toSet(), Knowledge(game(Suggestion(ME, cards, null))).solution.toSet())
+        assertEquals(cards.toSet(), solution(Knowledge(game(Suggestion(ME, cards, null)))))
         // Ann may have named her own cards.
-        assertTrue(Knowledge(game(Suggestion(ann, cards, null))).solution.isEmpty())
+        assertTrue(solution(Knowledge(game(Suggestion(ann, cards, null)))).isEmpty())
     }
 
     @Test fun lastCardInCategoryIsTheSolution() {
         val k = Knowledge(game(hand = CardSet.CLASSIC.weapons.toSet() - "Rope"))
-        assertEquals(listOf("Rope"), k.solution.toList())
+        assertEquals(setOf("Rope"), solution(k))
         assertEquals(false, k.holds(ann, "Rope"))
     }
 
-    @Test fun holderIsKnownOnlyWhenCertain() {
+    @Test fun everyCardIsSolutionHeldOrOpen() {
         val k = Knowledge(game(Suggestion(ME, cards, bob, "Rope"), Suggestion(ann, listOf("Mayor Green", "Dagger", "Hall"), cat)))
-        assertEquals(ME, k.holder("Study"))
-        assertEquals(bob, k.holder("Rope"))
-        assertNull(k.holder("Dagger")) // Cat may have shown it
-        assertNull(k.holder("Kitchen"))
-        assertNull(Knowledge(game(Suggestion(ME, cards, null))).holder("Rope")) // the solution has no holder
+        assertEquals(CardStatus.Held(ME, false), k.status("Study"))
+        assertEquals(CardStatus.Held(bob, false), k.status("Rope"))
+        assertEquals(CardStatus.Open, k.status("Dagger")) // Cat may have shown it
+        assertEquals(CardStatus.Open, k.status("Kitchen"))
+        assertEquals(CardStatus.Solution(false), Knowledge(game(Suggestion(ME, cards, null))).status("Rope"))
+    }
+
+    @Test fun onlyFactsRestingOnASuspectAreInDoubt() {
+        val narrowed = Suggestion(ann, cards, bob) // only Chef White is left for Bob, thanks to #2
+        val catShowed = Suggestion(ME, listOf("Mayor Green", "Rope", "Library"), cat, "Rope")
+        val annShowed = Suggestion(ME, listOf("Miss Scarlett", "Rope", "Hall"), ann, "Rope")
+        val unrelated = Suggestion(ME, listOf("Miss Scarlett", "Dagger", "Hall"), ann, "Dagger")
+        val k = Knowledge(game(narrowed, catShowed, annShowed, unrelated))
+        assertEquals(listOf(2, 3), k.suspects)
+
+        assertEquals(CardStatus.Held(bob, true), k.status("Chef White"))
+        assertEquals(CardStatus.Held(cat, true), k.status("Rope"))
+        assertTrue(k.isDoubtful(bob, "Rope"))
+        assertEquals(CardStatus.Held(ann, false), k.status("Dagger"))
+        assertFalse(k.isDoubtful(bob, "Dagger"))
+        assertEquals(CardStatus.Held(ME, false), k.status("Study"))
+        assertFalse(k.isDoubtful(bob, "Kitchen")) // nothing is claimed about it
+
+        val fixed = Knowledge(game(narrowed, catShowed, unrelated))
+        assertEquals(CardStatus.Held(bob, false), fixed.status("Chef White"))
+        // It was in doubt, so settling it is news; I was shown the Rope.
+        assertEquals(listOf("Bob has Chef White"), fixed.deducedSince(k))
+    }
+
+    @Test fun solutionCanBeInDoubt() {
+        val k = Knowledge(game(Suggestion(ME, cards, null), Suggestion(ME, listOf("Miss Scarlett", "Rope", "Hall"), ann, "Rope")))
+        assertEquals(CardStatus.Solution(true), k.status("Rope"))
+    }
+
+    @Test fun withoutASingleSuspectOnlyMyHandIsSettled() {
+        val others = listOf("Mayor Green", "Dagger", "Hall")
+        val k = Knowledge(
+            game(
+                Suggestion(ME, cards, bob, "Rope"), Suggestion(ME, cards, cat, "Rope"),
+                Suggestion(ME, others, bob, "Dagger"), Suggestion(ME, others, cat, "Dagger"),
+            )
+        )
+        assertTrue(k.suspects.isEmpty())
+        assertEquals(CardStatus.Held(bob, true), k.status("Rope"))
+        assertEquals(CardStatus.Held(bob, true), k.status("Dagger"))
+        assertEquals(CardStatus.Held(ME, false), k.status("Study"))
     }
 
     @Test fun newDeductionsAreReportedOnce() {
@@ -172,5 +282,64 @@ class KnowledgeTest {
         val g = game(Suggestion(ME, cards, bob, "Rope"), Suggestion(ann, cards, null))
         val bytes = ByteArrayOutputStream().also { ObjectOutputStream(it).writeObject(g) }.toByteArray()
         assertEquals(g, ObjectInputStream(ByteArrayInputStream(bytes)).readObject())
+    }
+
+    /** A random game played honestly, with who really has each card. */
+    private fun playRandomGame(random: Random, playerCount: Int, turns: Int): Pair<Game, List<Set<String>>> {
+        val set = CardSet.CLASSIC
+        val solution = set.categories.map { it.second.random(random) }
+        val first = random.nextInt(playerCount)
+        val hands = List(playerCount) { mutableSetOf<String>() }
+        (set.categories.flatMap { it.second } - solution.toSet()).shuffled(random).forEachIndexed { i, card -> hands[(first + i) % playerCount] += card }
+        val suggestions = List(turns) { turn ->
+            val from = turn % playerCount
+            val named = set.categories.map { it.second.random(random) }
+            val disprover = (1 until playerCount).map { (from + it) % playerCount }.firstOrNull { p -> named.any { it in hands[p] } }
+            val shown = if (from == ME && disprover != null) named.filter { it in hands[disprover] }.random(random) else null
+            Suggestion(from, named, disprover, shown)
+        }
+        val names = listOf("Me", "Ann", "Bob", "Cat", "Dan", "Eve").take(playerCount)
+        return Game(set, names, hands[ME], suggestions, first.takeIf { random.nextBoolean() }) to hands
+    }
+
+    @Test fun neverContradictsAnHonestGame() {
+        val random = Random(11)
+        repeat(60) { round ->
+            val (game, hands) = playRandomGame(random, playerCount = 2 + round % 5, turns = random.nextInt(30))
+            val k = Knowledge(game)
+            assertNull(k.contradiction)
+            for (card in game.cardSet.categories.flatMap { it.second }) {
+                hands.forEachIndexed { p, hand -> k.holds(p, card)?.let { assertEquals(card in hand, it) } }
+                if (k.status(card) is CardStatus.Solution) assertTrue(hands.none { card in it })
+            }
+        }
+    }
+
+    /** Written before [Game.firstDealt] existed. */
+    @Test fun olderSavesStillLoad() {
+        val bytes = java.util.Base64.getDecoder().decode(OLD_SAVE)
+        val expected = Game(
+            CardSet.WINERY, listOf("Me", "Ann", "Bob", "Cat"), setOf("Lady Rosé", "Corkscrew", "Terrace", "Lounge"),
+            listOf(
+                Suggestion(ME, listOf("Lord Malbec", "Wine Bottle", "Greenhouse"), bob, "Wine Bottle"),
+                Suggestion(ann, listOf("Mayor Merlot", "Garden Stake", "Terrace"), null),
+            ),
+        )
+        assertEquals(expected, ObjectInputStream(ByteArrayInputStream(bytes)).readObject())
+    }
+
+    private companion object {
+        const val OLD_SAVE = "rO0ABXNyACJjb20ubGlsb3R0OGFwcHMuY2x1ZXZhbGlkYXRvci5HYW1lAAAAAAAAAAECAARMAAdjYXJkU2V0dAAnTGNvbS9saWxvdHQ4YXBwcy" +
+            "9jbHVldmFsaWRhdG9yL0NhcmRTZXQ7TAAEaGFuZHQAD0xqYXZhL3V0aWwvU2V0O0wAB3BsYXllcnN0ABBMamF2YS91dGlsL0xpc3Q7TAALc3Vn" +
+            "Z2VzdGlvbnNxAH4AA3hwfnIAJWNvbS5saWxvdHQ4YXBwcy5jbHVldmFsaWRhdG9yLkNhcmRTZXQAAAAAAAAAABIAAHhyAA5qYXZhLmxhbmcuRW" +
+            "51bQAAAAAAAAAAEgAAeHB0AAZXSU5FUllzcgAXamF2YS51dGlsLkxpbmtlZEhhc2hTZXTYbNdald0qHgIAAHhyABFqYXZhLnV0aWwuSGFzaFNl" +
+            "dLpEhZWWuLc0AwAAeHB3DAAAAAg/QAAAAAAABHQACkxhZHkgUm9zw6l0AAlDb3Jrc2NyZXd0AAdUZXJyYWNldAAGTG91bmdleHNyABpqYXZhLn" +
+            "V0aWwuQXJyYXlzJEFycmF5TGlzdNmkPL7NiAbSAgABWwABYXQAE1tMamF2YS9sYW5nL09iamVjdDt4cHVyABNbTGphdmEubGFuZy5TdHJpbmc7" +
+            "rdJW5+kde0cCAAB4cAAAAAR0AAJNZXQAA0FubnQAA0JvYnQAA0NhdHNxAH4AEHVyACtbTGNvbS5saWxvdHQ4YXBwcy5jbHVldmFsaWRhdG9yLl" +
+            "N1Z2dlc3Rpb2472OFjmfO4CgkCAAB4cAAAAAJzcgAoY29tLmxpbG90dDhhcHBzLmNsdWV2YWxpZGF0b3IuU3VnZ2VzdGlvbgAAAAAAAAABAgAE" +
+            "SQAJc3VnZ2VzdGVyTAAFY2FyZHNxAH4AA0wACWRpc3Byb3ZlcnQAE0xqYXZhL2xhbmcvSW50ZWdlcjtMAAVzaG93bnQAEkxqYXZhL2xhbmcvU3" +
+            "RyaW5nO3hwAAAAAHNxAH4AEHVxAH4AEwAAAAN0AAtMb3JkIE1hbGJlY3QAC1dpbmUgQm90dGxldAAKR3JlZW5ob3VzZXNyABFqYXZhLmxhbmcu" +
+            "SW50ZWdlchLioKT3gYc4AgABSQAFdmFsdWV4cgAQamF2YS5sYW5nLk51bWJlcoaslR0LlOCLAgAAeHAAAAACcQB+ACNzcQB+ABwAAAABc3EAfg" +
+            "AQdXEAfgATAAAAA3QADE1heW9yIE1lcmxvdHQADEdhcmRlbiBTdGFrZXEAfgAOcHA="
     }
 }
