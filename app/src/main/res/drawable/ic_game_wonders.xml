@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- A pyramid in the sun -->
+    <path
+        android:fillColor="#1D3C78"
+        android:pathData="M12,0h24a12,12 0 0,1 12,12v24a12,12 0 0,1 -12,12h-24a12,12 0 0,1 -12,-12v-24a12,12 0 0,1 12,-12z" />
+    <path
+        android:fillColor="#F2C14E"
+        android:pathData="M28,14a6,6 0 1,1 12,0a6,6 0 1,1 -12,0z" />
+    <path
+        android:fillColor="#A86F32"
+        android:pathData="M0,36h48a12,12 0 0,1 -12,12h-24a12,12 0 0,1 -12,-12z" />
+    <path
+        android:fillColor="#F0D29A"
+        android:pathData="M22,10L6,37h20z" />
+    <path
+        android:fillColor="#C08A45"
+        android:pathData="M22,10L26,37h14z" />
+    <path
+        android:pathData="M16.7,19L23.3,19L28,19M11.3,28L24.7,28L34,28"
+        android:strokeWidth="1"
+        android:strokeColor="#8A5A24"
+        android:strokeLineCap="round" />
+</vector>

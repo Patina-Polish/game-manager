@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- A keyhole under a magnifying glass -->
+    <path
+        android:fillColor="#8E1F3B"
+        android:pathData="M12,0h24a12,12 0 0,1 12,12v24a12,12 0 0,1 -12,12h-24a12,12 0 0,1 -12,-12v-24a12,12 0 0,1 12,-12z" />
+    <path
+        android:pathData="M30.5,30.5L38,38"
+        android:strokeWidth="5"
+        android:strokeColor="#F2C14E"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#FBE9D0"
+        android:pathData="M9.5,21a11.5,11.5 0 1,1 23.0,0a11.5,11.5 0 1,1 -23.0,0z"
+        android:strokeWidth="3"
+        android:strokeColor="#F2C14E"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#5A0F24"
+        android:pathData="M17.5,18.5a3.5,3.5 0 1,1 7.0,0a3.5,3.5 0 1,1 -7.0,0z" />
+    <path
+        android:fillColor="#5A0F24"
+        android:pathData="M19.6,20.5L17.8,27.5h6.4L22.4,20.5z" />
+</vector>

@@ -1,12 +1,12 @@
 package com.lilott8apps.gamemanager
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -25,9 +25,9 @@ import com.lilott8apps.gamemanager.sevenwondersduel.DuelApp
 
 /** The games on the list, in order. Each keeps its code in its own package. */
 private enum class GameApp(val title: String, val icon: Int, val content: @Composable () -> Unit) {
-    CLUE("Clue", R.drawable.ic_classic, { ClueApp() }),
-    DUEL("7 Wonders Duel", R.drawable.ic_duel, { DuelApp() }),
-    SEVEN_WONDERS("7 Wonders", R.drawable.ic_wonders, { SevenWondersApp() }),
+    CLUE("Clue", R.drawable.ic_game_clue, { ClueApp() }),
+    DUEL("7 Wonders Duel", R.drawable.ic_game_duel, { DuelApp() }),
+    SEVEN_WONDERS("7 Wonders", R.drawable.ic_game_wonders, { SevenWondersApp() }),
 }
 
 @Composable
@@ -52,7 +52,7 @@ private fun GameList(onOpen: (GameApp) -> Unit) {
                 ListItem(
                     headlineContent = { Text(it.title) },
                     modifier = Modifier.clickable { onOpen(it) },
-                    leadingContent = { Icon(painterResource(it.icon), null) },
+                    leadingContent = { Image(painterResource(it.icon), null) },
                 )
             }
         }
