@@ -2,6 +2,7 @@ package com.lilott8apps.cluevalidator
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -10,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,10 +22,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -44,7 +48,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.Serializable
 import kotlin.math.roundToInt
 
@@ -72,6 +78,20 @@ private val CardSet.icon
 fun TrackerApp(game: Game?, onChange: (Game?) -> Unit) {
     if (game == null) SetupScreen(onSave = onChange) else GameScreen(game, onChange)
 }
+
+/** Sets the parts of the setup apart. None looks like the green, yellow, amber or red that mean something elsewhere. */
+private enum class Accent(private val light: Color, private val dark: Color) {
+    VIOLET(Color(0xFF6A3FA0), Color(0xFFCDB4F2)),
+    BLUE(Color(0xFF1F5FA8), Color(0xFF9CC4F5)),
+    CYAN(Color(0xFF006876), Color(0xFF86D5E3)),
+    PINK(Color(0xFFA03468), Color(0xFFF3AFCB));
+
+    val color @Composable get() = if (isSystemInDarkTheme()) dark else light
+    val onColor @Composable get() = if (isSystemInDarkTheme()) Color.Black else Color.White
+}
+
+/** Same order as [CardSet.categories]. */
+private val CATEGORY_ACCENTS = listOf(Accent.PINK, Accent.VIOLET, Accent.CYAN)
 
 /** A player being set up. [key] stays the same when they move. [old]: their index in the game being corrected, if any. */
 private data class Seat(val key: Int, val name: String, val old: Int?, val cards: Int) : Serializable
@@ -138,13 +158,13 @@ private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (G
                 else -> null
             },
         ) {
-            if (old == null) Section("Card set") {
-                Chips(CardSet.entries, { it == cardSet }, { it.title }, { it.icon }) {
+            if (old == null) Section("Card set", accent = Accent.VIOLET) {
+                Chips(CardSet.entries, { it == cardSet }, { it.title }, { it.icon }, Accent.VIOLET) {
                     if (it != cardSet) hand = emptyList()
                     cardSet = it
                 }
             }
-            Section("Other players, in turn order after you") {
+            Section("Other players, in turn order after you", accent = Accent.BLUE) {
                 Text("Drag the handles to change the order.", style = MaterialTheme.typography.bodySmall)
                 SeatRows(
                     seats,
@@ -160,7 +180,7 @@ private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (G
                     TextButton({ resize(seats + Seat(seats.maxOf { it.key } + 1, "", null, 0)) }) { Text("Add player") }
                 }
             }
-            Section("Cards per player") {
+            Section("Cards per player", accent = Accent.CYAN) {
                 if (uneven) {
                     Row(
                         Modifier.fillMaxWidth().toggleable(knowsFirst, role = Role.Checkbox) { knowsFirst = it }.padding(vertical = 8.dp),
@@ -171,7 +191,7 @@ private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (G
                         Text("Use who was dealt first")
                     }
                     if (knowsFirst) {
-                        Chips(players.indices.toList(), { it == first }, { labels[it] }) { firstKey = seats[it].key }
+                        Chips(players.indices.toList(), { it == first }, { labels[it] }, accent = Accent.CYAN) { firstKey = seats[it].key }
                     }
                 }
                 seats.forEachIndexed { i, seat ->
@@ -180,10 +200,10 @@ private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (G
                     }
                 }
             }
-            Section("Your cards (${hand.size})") {
+            Section("Your cards (${hand.size})", accent = Accent.PINK) {
                 cardSet.categories.forEachIndexed { i, (title, cards) ->
-                    Heading(title, CATEGORY_ICONS[i], MaterialTheme.typography.labelLarge)
-                    Chips(cards, { it in hand }, { it }) { hand = if (it in hand) hand - it else hand + it }
+                    Heading(title, CATEGORY_ICONS[i], MaterialTheme.typography.labelLarge, CATEGORY_ACCENTS[i])
+                    Chips(cards, { it in hand }, { it }, accent = CATEGORY_ACCENTS[i]) { hand = if (it in hand) hand - it else hand + it }
                 }
             }
         }
@@ -216,7 +236,8 @@ private fun SeatRows(
             key(seat.key) {
                 val isDragged = dragged == seat.key
                 Row(
-                    Modifier.zIndex(if (isDragged) 1f else 0f).graphicsLayer { translationY = if (isDragged) offset else 0f },
+                    Modifier.zIndex(if (isDragged) 1f else 0f).graphicsLayer { translationY = if (isDragged) offset else 0f }
+                        .background(if (isDragged) MaterialTheme.colorScheme.surfaceContainerLow else Color.Transparent, RoundedCornerShape(8.dp)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
@@ -538,6 +559,9 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null,
                 CardChips(game, knowledge, options, draft.picks[i]) { entered = draft.pick(i, it) }
             }
         }
+        if (number == null && draft.suggester == ME) {
+            Recommendations(game, knowledge, draft) { cards -> entered = cards.foldIndexed(draft) { i, new, card -> new.pick(i, card) } }
+        }
         draft.suggester?.let { from ->
             Section("Who disproved it?") {
                 Chips(
@@ -554,6 +578,42 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null,
         if (showable.isNotEmpty()) {
             Section("Which card did you see?") {
                 Chips(showable, { it == draft.shown }, { it }) { entered = draft.saw(it) }
+            }
+        }
+    }
+}
+
+private const val RECOMMENDED = 3
+
+/** The guesses that should tell me most, in the picked room if there is one. */
+@Composable
+private fun Recommendations(game: Game, knowledge: Knowledge, draft: Draft, onPick: (List<String>) -> Unit) {
+    val all by produceState<List<Recommendation>?>(null, game) {
+        value = withContext(Dispatchers.Default) { recommend(game, knowledge) }
+    }
+    val room = draft.picks.last()
+    val best = all?.filter { (room == null || it.cards.last() == room) && it.gain >= 0.005 }?.take(RECOMMENDED)
+    Section(if (room == null) "Recommended in any room" else "Recommended in $room") {
+        val note = when {
+            knowledge.conflict -> "Fix the contradiction first."
+            best == null -> "Working it out…"
+            all!!.isEmpty() -> "You know the solution, so make your accusation!"
+            best.isEmpty() -> "No guess here should tell you anything new."
+            else -> "% = how much of what's still unknown it should clear up. Tap one to fill it in."
+        }
+        Text(note, style = MaterialTheme.typography.bodySmall)
+        if (!knowledge.conflict) best?.forEach { (cards, gain) ->
+            val selected = draft.picks == cards
+            val colors = MaterialTheme.colorScheme
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .border(if (selected) 3.dp else 1.dp, if (selected) colors.onSurface else colors.outlineVariant, RoundedCornerShape(8.dp))
+                    .selectable(selected, role = Role.RadioButton) { onPick(cards) }.padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text((if (room == null) cards else cards.dropLast(1)).joinToString(" · "), Modifier.weight(1f))
+                Text("${(gain * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
             }
         }
     }
@@ -687,24 +747,30 @@ private fun Form(
 }
 
 @Composable
-private fun Section(title: String, icon: Int? = null, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
+private fun Section(title: String, icon: Int? = null, accent: Accent? = null, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tint = accent?.color?.copy(alpha = 0.1f)?.compositeOver(colors.surfaceContainerHighest)
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = if (tint == null) CardDefaults.cardColors() else CardDefaults.cardColors(tint, colors.onSurface),
+    ) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp)) {
-            Heading(title, icon)
+            Heading(title, icon, accent = accent)
             content()
         }
     }
 }
 
 @Composable
-private fun Heading(text: String, icon: Int? = null, style: TextStyle = MaterialTheme.typography.titleMedium) {
+private fun Heading(text: String, icon: Int? = null, style: TextStyle = MaterialTheme.typography.titleMedium, accent: Accent? = null) {
+    val color = accent?.color ?: LocalContentColor.current
     Row(
         Modifier.padding(top = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) Icon(painterResource(icon), null)
-        Text(text, Modifier.semantics { heading() }, style = style)
+        if (icon != null) Icon(painterResource(icon), null, tint = color)
+        Text(text, Modifier.semantics { heading() }, color = color, style = style)
     }
 }
 
@@ -752,9 +818,10 @@ private fun CardChips(game: Game, knowledge: Knowledge, cards: List<String>, pic
 
 /** Selected chips are solid: the default tint vanishes in a monochrome system theme. */
 @Composable
-private fun chipColors() = MaterialTheme.colorScheme.run {
-    FilterChipDefaults.filterChipColors(
-        selectedContainerColor = inverseSurface, selectedLabelColor = inverseOnSurface, selectedLeadingIconColor = inverseOnSurface,
+private fun chipColors(accent: Accent? = null): SelectableChipColors {
+    val text = accent?.onColor ?: MaterialTheme.colorScheme.inverseOnSurface
+    return FilterChipDefaults.filterChipColors(
+        selectedContainerColor = accent?.color ?: MaterialTheme.colorScheme.inverseSurface, selectedLabelColor = text, selectedLeadingIconColor = text,
     )
 }
 
@@ -771,6 +838,7 @@ private fun <T> Chips(
     selected: (T) -> Boolean,
     label: (T) -> String,
     icon: ((T) -> Int)? = null,
+    accent: Accent? = null,
     onClick: (T) -> Unit,
 ) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -778,7 +846,7 @@ private fun <T> Chips(
             FilterChip(
                 selected(it), { onClick(it) }, { Text(label(it)) },
                 leadingIcon = icon?.let { icon -> { Icon(painterResource(icon(it)), null, Modifier.size(FilterChipDefaults.IconSize)) } },
-                colors = chipColors(),
+                colors = chipColors(accent),
                 border = chipBorder(selected(it)),
             )
         }

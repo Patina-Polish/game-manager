@@ -1,6 +1,7 @@
 package com.lilott8apps.cluevalidator
 
 import java.io.Serializable
+import kotlin.random.Random
 
 enum class CardSet(val title: String, val suspects: List<String>, val weapons: List<String>, val rooms: List<String>) {
     CLASSIC(
@@ -226,6 +227,9 @@ class Knowledge(private val game: Game) {
      */
     fun solutionChance(card: String): Double? =
         if (status(card) != CardStatus.Open) null else settled.counted?.share(SOLUTION, card)
+
+    /** Random deals that fit, as in [Deals.sample], or null if none do. */
+    fun sample(count: Int, random: Random): List<IntArray>? = counted?.sample(count, random)
 
     private fun pointsAt(player: Int, card: String) =
         holds(player, card) == null && entries.any { it.suggestion.disprover == player && it.outcome is Outcome.Maybe && card in it.outcome.cards }

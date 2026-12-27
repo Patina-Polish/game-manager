@@ -1,5 +1,7 @@
 package com.lilott8apps.cluevalidator
 
+import kotlin.random.Random
+
 /** Where a card can be, besides with a player (0, 1...). */
 const val SOLUTION = -1
 
@@ -39,6 +41,9 @@ class Deals(
     private val counts: Map<String, Map<Int, Long>>
     private val total: Long
 
+    /** The ways to finish from each position, before placing each card. */
+    private val finishes: List<Map<State, Long>>
+
     /** Whether any deal fits. */
     val any get() = total > 0
 
@@ -58,6 +63,7 @@ class Deals(
         // Walk back, counting the ways to finish from each position.
         val counts = mutableMapOf<String, Map<Int, Long>>()
         var finish: Map<State, Long> = layers.last().mapValues { 1L }
+        val finishes = mutableListOf(finish)
         for (i in cards.indices.reversed()) {
             val before = HashMap<State, Long>()
             val count = HashMap<Int, Long>()
@@ -68,8 +74,10 @@ class Deals(
             }
             counts[cards[i]] = count
             finish = before
+            finishes += finish
         }
         this.counts = counts
+        this.finishes = finishes.asReversed()
     }
 
     /** The position after putting card [i] at [place], or null if that can't work. */
@@ -96,6 +104,23 @@ class Deals(
             solved = false
         }
         return State(room, solved, met)
+    }
+
+    /** Deals picked at random, each equally likely: where every card is, in the order of the categories. Needs [any]. */
+    fun sample(count: Int, random: Random): List<IntArray> = List(count) {
+        var state = pick(finishes[0], random)
+        IntArray(cards.size) { i ->
+            val next = places.getValue(cards[i]).mapNotNull { place -> place(i, state, place)?.let { place to it } }
+            val (place, after) = pick(next.associateWith { finishes[i + 1][it.second] ?: 0L }, random)
+            state = after
+            place
+        }
+    }
+
+    /** One of the keys, as likely as its share of the values. */
+    private fun <T> pick(ways: Map<T, Long>, random: Random): T {
+        var left = random.nextLong(ways.values.sum())
+        return ways.entries.first { left -= it.value; left < 0 }.key
     }
 
     /** The share (0..1) of deals with the card there. */

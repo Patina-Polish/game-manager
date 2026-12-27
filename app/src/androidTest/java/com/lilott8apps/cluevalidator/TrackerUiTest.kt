@@ -203,6 +203,21 @@ class TrackerUiTest {
     }
 
     @Test
+    fun recommendedGuessFillsInTheForm() {
+        val hand = setOf("Rope", "Hall", "Study", "Kitchen", "Library", "Lounge")
+        rule.setContent { TrackerApp(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), hand, sizes = listOf(6, 6, 6))) {} }
+        rule.onNodeWithText("Suggest").performClick()
+        rule.onNodeWithText("Ballroom").performScrollTo().performClick()
+        rule.onNodeWithText("Recommended in Ballroom").assertExists()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Tap one", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithText(" · ", substring = true).onFirst().performScrollTo().performClick()
+        rule.onNodeWithText("Nobody").performScrollTo().performClick()
+        rule.onNodeWithText("Save").assertIsEnabled() // the suspect and weapon are filled in
+        rule.onAllNodesWithText("Ann").onFirst().performScrollTo().performClick()
+        rule.onNodeWithText("Recommended", substring = true).assertDoesNotExist() // only for my own guesses
+    }
+
+    @Test
     fun ownCardsAreNotOfferedAsShown() {
         rule.setContent { TrackerApp(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope", "Hall", "Dagger", "Chef White"))) {} }
         rule.onNodeWithText("Suggest").performClick()
