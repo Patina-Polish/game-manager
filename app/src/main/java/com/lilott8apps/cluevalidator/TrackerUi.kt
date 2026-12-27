@@ -75,7 +75,7 @@ fun TrackerApp(game: Game?, onChange: (Game?) -> Unit) {
     if (game == null) SetupScreen(onSave = onChange) else GameScreen(game, onChange)
 }
 
-/** Sets the parts of the setup apart. None looks like the green, yellow, amber or red that mean something elsewhere. */
+/** Sets the parts of a screen apart. None looks like the green, yellow, amber or red that mean something elsewhere. */
 private enum class Accent(private val light: Color, private val dark: Color) {
     VIOLET(Color(0xFF6A3FA0), Color(0xFFCDB4F2)),
     BLUE(Color(0xFF1F5FA8), Color(0xFF9CC4F5)),
@@ -84,6 +84,9 @@ private enum class Accent(private val light: Color, private val dark: Color) {
 
     val color @Composable get() = if (isSystemInDarkTheme()) dark else light
     val onColor @Composable get() = if (isSystemInDarkTheme()) Color.Black else Color.White
+
+    /** A soft background for a card. */
+    val tint @Composable get() = color.copy(alpha = 0.1f).compositeOver(MaterialTheme.colorScheme.surfaceContainerHighest)
 }
 
 /** Same order as [CardSet.categories]. */
@@ -511,20 +514,20 @@ private fun AccuseScreen(game: Game, knowledge: Knowledge) {
         }
     }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
-        Section("Best accusation") {
+        Section("Best accusation", accent = Accent.VIOLET) {
             val found = best
             if (found == null) Text("Working it out…")
             else {
                 found.cards.forEachIndexed { i, card ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(painterResource(CATEGORY_ICONS[i]), null)
+                        Icon(painterResource(CATEGORY_ICONS[i]), null, tint = CATEGORY_ACCENTS[i].color)
                         Text(card, style = MaterialTheme.typography.titleMedium)
                     }
                 }
                 Text(if (found.chance == 1.0) "Certain. Make your accusation!" else "${odds(found.chance)} likely to be right")
             }
         }
-        Section("How close is everyone?") {
+        Section("How close is everyone?", accent = Accent.BLUE) {
             Text(
                 "The chance each player would be right if they accused now. For the others it's a rough estimate that assumes " +
                     "they noticed everything, so they probably know less.",
@@ -543,7 +546,7 @@ private fun AccuseScreen(game: Game, knowledge: Knowledge) {
                         Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(text)
                     }
-                    LinearProgressIndicator({ chance?.toFloat() ?: 0f }, Modifier.fillMaxWidth().padding(top = 4.dp))
+                    LinearProgressIndicator({ chance?.toFloat() ?: 0f }, Modifier.fillMaxWidth().padding(top = 4.dp), color = Accent.BLUE.color)
                 }
             }
         }
@@ -578,23 +581,24 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null,
             else -> null
         },
     ) {
-        Section("Who suggested?") {
-            Chips(game.players.indices.toList(), { it == draft.suggester }, { game.players[it] }) { entered = draft.suggestedBy(it) }
+        Section("Who suggested?", accent = Accent.BLUE) {
+            Chips(game.players.indices.toList(), { it == draft.suggester }, { game.players[it] }, accent = Accent.BLUE) { entered = draft.suggestedBy(it) }
         }
         game.cardSet.categories.forEachIndexed { i, (title, options) ->
-            Section(title.dropLast(1), CATEGORY_ICONS[i]) {
-                CardChips(knowledge, options, draft.picks[i]) { entered = draft.pick(i, it) }
+            Section(title.dropLast(1), CATEGORY_ICONS[i], CATEGORY_ACCENTS[i]) {
+                CardChips(knowledge, options, draft.picks[i], CATEGORY_ACCENTS[i]) { entered = draft.pick(i, it) }
             }
         }
         if (number == null && draft.suggester == ME) {
             Recommendations(knowledge, draft) { cards -> entered = cards.foldIndexed(draft) { i, new, card -> new.pick(i, card) } }
         }
         draft.suggester?.let { from ->
-            Section("Who disproved it?") {
+            Section("Who disproved it?", accent = Accent.BLUE) {
                 Chips(
                     game.players.indices.filter { it != from } + null,
                     { draft.answered && it == draft.disprover },
                     { if (it == null) "Nobody" else game.players[it] },
+                    accent = Accent.BLUE,
                 ) { entered = draft.disprovedBy(it) }
                 if (draft.answered) {
                     game.passed(Suggestion(from, draft.cards, draft.disprover))?.let { Text(it) }
@@ -602,8 +606,8 @@ private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null,
             }
         }
         if (showable.isNotEmpty()) {
-            Section("Which card did you see?") {
-                Chips(showable, { it == draft.shown }, { it }) { entered = draft.saw(it) }
+            Section("Which card did you see?", accent = Accent.PINK) {
+                Chips(showable, { it == draft.shown }, { it }, accent = Accent.PINK) { entered = draft.saw(it) }
             }
         }
     }
@@ -619,7 +623,7 @@ private fun Recommendations(knowledge: Knowledge, draft: Draft, onPick: (List<St
     }
     val room = draft.picks.last()
     val best = all?.filter { (room == null || it.cards.last() == room) && it.gain >= 0.005 }?.take(RECOMMENDED)
-    Section(if (room == null) "Recommended in any room" else "Recommended in $room") {
+    Section(if (room == null) "Recommended in any room" else "Recommended in $room", accent = Accent.VIOLET) {
         val note = when {
             knowledge.conflict -> "Fix the contradiction first."
             best == null -> "Working it out…"
@@ -668,36 +672,37 @@ private fun HistoryScreen(game: Game, knowledge: Knowledge, onChange: (Game) -> 
         return
     }
 
-    LazyColumn(state = listState) {
+    LazyColumn(state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text(
                 if (game.suggestions.isEmpty()) "No suggestions yet." else "Tap a suggestion to change it.",
-                Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium,
             )
         }
         items(knowledge.entries.asReversed()) { entry ->
             val (number, s, _, suspect) = entry
-            ListItem(
-                modifier = Modifier.clickable(onClickLabel = "Edit") { editing = number },
-                colors = if (suspect) {
-                    val text = MaterialTheme.colorScheme.onErrorContainer
-                    ListItemDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        headlineColor = text, overlineColor = text, supportingColor = text, trailingIconColor = text,
-                    )
-                } else ListItemDefaults.colors(),
-                overlineContent = { Text("${if (suspect) "Check this: " else ""}${game.title(entry)}") },
-                headlineContent = {
-                    Column { s.cards.forEach { Text(knowledge.labelled(it), Modifier.speakFact(knowledge, it)) } }
-                },
-                supportingContent = { Text(game.describe(entry)) },
-                trailingContent = {
-                    IconButton({ deleting = number }) {
-                        Icon(painterResource(R.drawable.ic_delete), "Delete suggestion $number")
-                    }
-                },
-            )
-            HorizontalDivider()
+            val accent = if (s.suggester == ME) Accent.VIOLET else Accent.BLUE // my own guesses stand out
+            val colors = MaterialTheme.colorScheme
+            val text = if (suspect) colors.onErrorContainer else colors.onSurface
+            Card(colors = CardDefaults.cardColors(if (suspect) colors.errorContainer else accent.tint, text)) {
+                ListItem(
+                    modifier = Modifier.clickable(onClickLabel = "Edit") { editing = number },
+                    colors = ListItemDefaults.colors(
+                        containerColor = Color.Transparent, headlineColor = text, supportingColor = text, trailingIconColor = text,
+                        overlineColor = if (suspect) text else accent.color,
+                    ),
+                    overlineContent = { Text("${if (suspect) "Check this: " else ""}${game.title(entry)}") },
+                    headlineContent = {
+                        Column { s.cards.forEach { Text(knowledge.labelled(it), Modifier.speakFact(knowledge, it)) } }
+                    },
+                    supportingContent = { Text(game.describe(entry)) },
+                    trailingContent = {
+                        IconButton({ deleting = number }) {
+                            Icon(painterResource(R.drawable.ic_delete), "Delete suggestion $number")
+                        }
+                    },
+                )
+            }
         }
     }
     deleting?.let { number ->
@@ -742,10 +747,9 @@ private fun Form(
 @Composable
 private fun Section(title: String, icon: Int? = null, accent: Accent? = null, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val tint = accent?.color?.copy(alpha = 0.1f)?.compositeOver(colors.surfaceContainerHighest)
     Card(
         Modifier.fillMaxWidth(),
-        colors = if (tint == null) CardDefaults.cardColors() else CardDefaults.cardColors(tint, colors.onSurface),
+        colors = if (accent == null) CardDefaults.cardColors() else CardDefaults.cardColors(accent.tint, colors.onSurface),
     ) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp)) {
             Heading(title, icon, accent = accent)
@@ -769,7 +773,7 @@ private fun Heading(text: String, icon: Int? = null, style: TextStyle = Material
 
 /** Known cards are yellow with a badge for the holder; the solution is green. Cards in doubt get a "?" and no color. */
 @Composable
-private fun CardChips(knowledge: Knowledge, cards: List<String>, picked: String?, onClick: (String) -> Unit) {
+private fun CardChips(knowledge: Knowledge, cards: List<String>, picked: String?, accent: Accent, onClick: (String) -> Unit) {
     val players = knowledge.game.players
     val badges = remember(players) { badges(players) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -800,7 +804,7 @@ private fun CardChips(knowledge: Knowledge, cards: List<String>, picked: String?
                         )
                     }
                 },
-                colors = if (!certain) chipColors() else FilterChipDefaults.filterChipColors(
+                colors = if (!certain) chipColors(accent) else FilterChipDefaults.filterChipColors(
                     containerColor = fill, labelColor = text, iconColor = text,
                     selectedContainerColor = if (solved) fill else Color(0xFFFFC107), selectedLabelColor = text, selectedTrailingIconColor = text,
                 ),
