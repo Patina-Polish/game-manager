@@ -138,4 +138,39 @@ class TrackerUiTest {
         rule.onNodeWithText("Start").performClick()
         rule.runOnIdle { assertEquals(ME, game!!.firstDealt) }
     }
+
+    @Test
+    fun suggestionThatDoesNotFitIsWarnedAboutButCanBeSaved() {
+        var game by mutableStateOf<Game?>(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope")))
+        rule.setContent { TrackerApp(game) { game = it } }
+        rule.onNodeWithText("Suggest").performClick()
+        listOf("Ann", "Miss Scarlett", "Rope", "Hall").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        rule.onNodeWithText("This doesn't fit", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Nobody").performScrollTo().performClick()
+        rule.onNodeWithText("This doesn't fit: You must have Rope (your hand), but can't (this guess).").assertExists()
+        rule.onAllNodesWithText("Bob").onLast().performScrollTo().performClick()
+        rule.onNodeWithText("This doesn't fit", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Nobody").performScrollTo().performClick()
+        rule.onNodeWithText("Save").performClick()
+        rule.runOnIdle { assertEquals(1, game!!.suggestions.size) }
+    }
+
+    @Test
+    fun ownCardsAreNotOfferedAsShown() {
+        rule.setContent { TrackerApp(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope", "Hall", "Dagger", "Chef White"))) {} }
+        rule.onNodeWithText("Suggest").performClick()
+        rule.onNodeWithText("Me").performClick()
+        listOf("Miss Scarlett", "Rope", "Hall").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        rule.onAllNodesWithText("Ann").onLast().performScrollTo().performClick()
+        rule.onNodeWithText("Which card did you see?").assertExists()
+        rule.onAllNodesWithText("Rope").assertCountEquals(1) // only the weapon choice
+        rule.onAllNodesWithText("Miss Scarlett").onLast().performScrollTo().performClick()
+        rule.onNodeWithText("Save").assertIsEnabled()
+        rule.onAllNodesWithText("Me").onFirst().performScrollTo().performClick() // already chosen
+        rule.onNodeWithText("Save").assertIsEnabled()
+
+        rule.onNodeWithText("Chef White").performScrollTo().performClick()
+        rule.onNodeWithText("You hold all three cards, so nobody could disprove it.").assertExists()
+        rule.onNodeWithText("Save").assertIsNotEnabled()
+    }
 }

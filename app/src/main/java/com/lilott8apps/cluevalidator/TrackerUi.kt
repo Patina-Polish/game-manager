@@ -317,59 +317,56 @@ private fun Cell(player: String, card: String, holds: Boolean?, chance: Double?,
     }
 }
 
+/** Enters a new suggestion, or changes the one with this [number]; [knowledge] then leaves out the old version. */
 @Composable
-private fun SuggestScreen(game: Game, knowledge: Knowledge, initial: Suggestion? = null, onSave: (Suggestion) -> Unit) {
-    var suggester by rememberSaveable { mutableStateOf(initial?.suggester) }
-    var picks by rememberSaveable { mutableStateOf(initial?.cards ?: listOf<String?>(null, null, null)) }
-    var answered by rememberSaveable { mutableStateOf(initial != null) }
-    var disprover by rememberSaveable { mutableStateOf(initial?.disprover) } // null once answered means nobody
-    var shown by rememberSaveable { mutableStateOf(initial?.shown) }
+private fun SuggestScreen(game: Game, knowledge: Knowledge, number: Int? = null, onSave: (Suggestion) -> Unit) {
+    var draft by rememberSaveable { mutableStateOf(if (number == null) Draft() else Draft(game.suggestions[number - 1])) }
+    val suggestion = draft.suggestion(game.hand)
+    val showable = draft.showable(game.hand)
 
-    val from = suggester
-    val cards = picks.filterNotNull()
-    val needsShown = from == ME && disprover != null
+    // Only a warning: the mistake may be in an earlier entry. The banner covers entries that already clash.
+    val clash = remember(game, knowledge, suggestion) {
+        if (suggestion == null || knowledge.conflict) null
+        else Knowledge(if (number == null) game + suggestion else game.with(number, suggestion)).contradiction
+            ?.replace(Regex("#${number ?: (game.suggestions.size + 1)}\\b"), "this guess")
+    }
 
     Form(
         action = "Save",
-        enabled = from != null && cards.size == 3 && answered && (!needsShown || shown != null),
-        onAction = { onSave(Suggestion(from!!, cards, disprover, shown)) },
-        hint = cards.filter { !knowledge.status(it).doubtful }.mapNotNull { fact(game, knowledge, it) }.takeIf { it.isNotEmpty() }?.joinToString(prefix = "Already known: "),
+        enabled = suggestion != null,
+        onAction = { onSave(suggestion!!) },
+        hint = draft.cards.filter { !knowledge.status(it).doubtful }.mapNotNull { fact(game, knowledge, it) }
+            .takeIf { it.isNotEmpty() }?.joinToString(prefix = "Already known: "),
+        warning = when {
+            clash != null -> "This doesn't fit: $clash"
+            draft.sawOne && draft.cards.size == 3 && showable.isEmpty() -> "You hold all three cards, so nobody could disprove it."
+            else -> null
+        },
     ) {
         Section("Who suggested?") {
-            Chips(game.players.indices.toList(), { it == from }, { game.players[it] }) {
-                suggester = it
-                if (disprover == it) { disprover = null; answered = false }
-                shown = null
-            }
+            Chips(game.players.indices.toList(), { it == draft.suggester }, { game.players[it] }) { draft = draft.suggestedBy(it) }
         }
         game.cardSet.categories.forEachIndexed { i, (title, options) ->
             Section(title.dropLast(1), CATEGORY_ICONS[i]) {
-                CardChips(game, knowledge, options, picks[i]) { card ->
-                    if (shown == picks[i]) shown = null
-                    picks = picks.toMutableList().also { it[i] = card }
-                }
+                CardChips(game, knowledge, options, draft.picks[i]) { draft = draft.pick(i, it) }
             }
         }
-        if (from != null) {
+        draft.suggester?.let { from ->
             Section("Who disproved it?") {
                 Chips(
                     game.players.indices.filter { it != from } + null,
-                    { answered && it == disprover },
+                    { draft.answered && it == draft.disprover },
                     { if (it == null) "Nobody" else game.players[it] },
-                ) {
-                    disprover = it
-                    answered = true
-                    shown = null
-                }
-                if (answered) {
-                    val passed = Suggestion(from, cards, disprover).passers(game.players.size)
+                ) { draft = draft.disprovedBy(it) }
+                if (draft.answered) {
+                    val passed = Suggestion(from, draft.cards, draft.disprover).passers(game.players.size)
                     if (passed.isNotEmpty()) Text("Passed: " + passed.joinToString { game.players[it] })
                 }
             }
         }
-        if (needsShown && cards.isNotEmpty()) {
+        if (showable.isNotEmpty()) {
             Section("Which card did you see?") {
-                Chips(cards, { it == shown }, { it }) { shown = it }
+                Chips(showable, { it == draft.shown }, { it }) { draft = draft.saw(it) }
             }
         }
     }
@@ -390,7 +387,7 @@ private fun HistoryScreen(game: Game, knowledge: Knowledge, onChange: (Game) -> 
                 Text("Edit #$number", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                 TextButton({ editing = null }) { Text("Cancel") }
             }
-            SuggestScreen(game, others, knowledge.entries[number - 1].suggestion) { new ->
+            SuggestScreen(game, others, number) { new ->
                 onChange(game.with(number, new))
                 editing = null
             }
@@ -484,6 +481,7 @@ private fun Form(
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
     hint: String? = null,
+    warning: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxSize()) {
@@ -495,6 +493,7 @@ private fun Form(
         HorizontalDivider()
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             if (hint != null) Text(hint, style = MaterialTheme.typography.bodyMedium)
+            if (warning != null) Text(warning, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             Button(onAction, Modifier.fillMaxWidth(), enabled) { Text(action) }
         }
     }
