@@ -66,7 +66,7 @@ class ScoringTest {
         tap("7 Wonders Duel")
         rule.onNodeWithText("Agora").performClick()
         rule.onNodeWithText("Pantheon").performClick()
-        tap("Score")
+        tap("Enter totals")
 
         rule.onNodeWithText("Player 2 +5").performScrollTo().performClick()
         enter("Civilian (blue), Player 1", "6")
@@ -82,22 +82,32 @@ class ScoringTest {
     }
 
     @Test
-    fun pickedDuelCardsFillTheSheet() {
+    fun picksDuelCardsOnePlayerAtATime() {
         tap("7 Wonders Duel")
-        tap("Score")
-        tap("Pick cards, wonders and tokens")
-        listOf("Palace", "Magistrates Guild").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
-        tap("Player 2")
-        rule.onNodeWithText("Palace · Player 1").performScrollTo().performClick() // moves it
-        rule.onNodeWithText("Altar").performScrollTo().performClick()
-        rule.onNodeWithText("Magistrates Guild: 2 points, for 2 blue cards").assertExists()
-        tap("Done")
+        rule.onNodeWithText("Player 1").performTextInput("Ann")
+        rule.onNodeWithText("Player 2").performTextInput("Bob")
+        tap("Pick cards")
 
-        enter("Civilian (blue), Player 2", "1")
-        rule.onNodeWithText("Plus picked: Player 1 0 · Player 2 10").assertExists()
+        rule.onNodeWithText("Ann's cards").assertExists()
+        listOf("Palace", "Magistrates Guild").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        rule.onNodeWithText("Magistrates Guild: 1 point, for 1 blue card").assertExists()
+        tap("Next: Bob's cards")
+        rule.onNodeWithText("Bob's cards").assertExists()
+        rule.onNodeWithText("Palace (Ann's)").performScrollTo().performClick() // takes it
+        rule.onNodeWithText("Altar").performScrollTo().performClick()
+        back()
+        rule.onNodeWithText("Ann's cards").assertExists()
+        tap("Next: Bob's cards")
+        tap("Done with Bob")
+
+        rule.onNodeWithText("Ann: 2 points").assertExists()
+        rule.onNodeWithText("Bob: 10 points").assertExists()
+        rule.onNodeWithContentDescription("Civilian (blue), Bob").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Change Ann's cards").performClick()
+        tap("Done with Ann")
+        enter("Coins, Bob", "3")
         tap("Results")
-        rule.onNodeWithText("Player 2 wins").assertExists()
-        rule.onNodeWithText("Civilian (blue) 11").assertExists()
-        rule.onNodeWithText("Guilds (purple) 2").assertExists()
+        rule.onNodeWithText("Bob wins").assertExists()
+        rule.onNodeWithText("Civilian (blue) 10 · Coins 1").assertExists()
     }
 }

@@ -9,7 +9,7 @@ import org.junit.Test
 class PieceTest {
     private val ann = 0
     private val bob = 1
-    private fun game(vararg owners: Pair<Piece, Int>) = Game(owners = mapOf(*owners))
+    private fun game(vararg owners: Pair<Piece, Int>) = Game(byCards = true, owners = mapOf(*owners))
 
     @Test fun listsTheWholeBaseGame() {
         val counts = Piece.entries.groupingBy { it.kind }.eachCount()
@@ -21,11 +21,22 @@ class PieceTest {
         assertEquals(73, counts.filterKeys { it != Kind.WONDER && it != Kind.TOKEN }.values.sum())
     }
 
-    @Test fun pickedPointsAddToTypedOnes() {
+    @Test fun onlyTheChosenPathCounts() {
         val game = game(PALACE to ann, ALTAR to ann, SENATE to bob).run { copy(players = players.map { it.copy(values = mapOf(Line.CIVILIAN to 2)) }) }
-        assertEquals(10, game.picked(ann, Line.CIVILIAN))
-        assertEquals(listOf(12, 7), game.scores().map { it.total })
-        assertEquals(listOf(12, 7), game.scores().map { it.tiebreak })
+        assertEquals(10, game.picked(ann))
+        assertEquals(listOf(10, 5), game.scores().map { it.total })
+        assertEquals(listOf(10, 5), game.scores().map { it.tiebreak })
+        assertEquals(listOf(2, 2), game.copy(byCards = false).scores().map { it.total })
+    }
+
+    @Test fun expansionPiecesHaveTheirOwnLinesWhenPicking() {
+        val typed = Player(values = mapOf(Line.WONDERS to 9, Line.EXTRA_WONDERS to 3))
+        val game = game(SPHINX to ann).copy(players = listOf(typed, Player()), expansions = setOf(Expansion.AGORA))
+        assertEquals(6 + 3, game.scores().first().total)
+        assertEquals(9, game.copy(byCards = false).scores().first().total)
+        assertFalse(Line.WONDERS in game.typedLines)
+        assertTrue(Line.EXTRA_WONDERS in game.typedLines)
+        assertFalse(Line.EXTRA_WONDERS in game.copy(expansions = emptySet()).typedLines)
     }
 
     @Test fun guildsCountTheCityWithTheMost() {

@@ -39,6 +39,8 @@ internal fun Form(
     modifier: Modifier = Modifier,
     hint: String? = null,
     warning: String? = null,
+    /** A second button, for something as likely as [action]. */
+    other: Pair<String, () -> Unit>? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxSize()) {
@@ -52,6 +54,7 @@ internal fun Form(
             if (hint != null) Text(hint, style = MaterialTheme.typography.bodyMedium)
             if (warning != null) Text(warning, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             Button(onAction, Modifier.fillMaxWidth(), enabled) { Text(action) }
+            if (other != null) FilledTonalButton(other.second, Modifier.fillMaxWidth(), enabled) { Text(other.first) }
         }
     }
 }

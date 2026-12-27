@@ -8,8 +8,8 @@ import java.io.Serializable
 
 enum class Expansion(val title: String) { PANTHEON("Pantheon"), AGORA("Agora") }
 
-/** A line of the score pad that is entered as one number. */
-enum class Line(val title: String, val hint: String? = null, val expansion: Expansion? = null) {
+/** A line of the score pad. [extra]: for expansion pieces, which can't be picked. */
+enum class Line(val title: String, val hint: String? = null, val expansion: Expansion? = null, val extra: Boolean = false) {
     CIVILIAN("Civilian (blue)"),
     SCIENCE("Science (green)", "Points printed on the cards."),
     COMMERCIAL("Commercial (yellow)"),
@@ -18,7 +18,12 @@ enum class Line(val title: String, val hint: String? = null, val expansion: Expa
     PROGRESS("Progress tokens", "Mathematics counts itself too."),
     COINS("Coins", "Enter the coins left. Every 3 are worth 1 point."),
     DIVINITIES("Divinities", "Include 1 point per coin left on Astarte.", Expansion.PANTHEON),
-    SENATE("Senate", "Points of the Chambers each player controls.", Expansion.AGORA);
+    SENATE("Senate", "Points of the Chambers each player controls.", Expansion.AGORA),
+    EXTRA_WONDERS("Expansion wonders", "Only wonders you couldn't pick. Add 2 points for each one the Builders Guild should count.", extra = true),
+    EXTRA_PROGRESS("Expansion progress tokens", "Only tokens you couldn't pick. Add 3 points for each if the player has Mathematics.", extra = true);
+
+    /** Whether its points can come from picked cards. */
+    val pickable get() = Kind.entries.any { it.line == this }
 
     fun points(entered: Int) = if (this == COINS) entered / 3 else entered
 }
@@ -41,13 +46,21 @@ data class Game(
     val supremacy: Supremacy? = null,
     /** Who won by [supremacy]. */
     val supreme: Int = 0,
+    /** Whether the [pickable][Line.pickable] lines come from [owners], not from what was typed. */
+    val byCards: Boolean = false,
     /** Which player has each picked piece. */
     val owners: Map<Piece, Int> = emptyMap(),
     /** Whether setup is done. */
     val started: Boolean = false,
 ) : Serializable {
     val labels get() = players.mapIndexed { i, it -> label(it.name, i) }
-    val lines get() = Line.entries.filter { it.expansion == null || it.expansion in expansions }
+    val lines
+        get() = Line.entries.filter {
+            if (it.extra) byCards && expansions.isNotEmpty() else it.expansion == null || it.expansion in expansions
+        }
+
+    /** The [lines] to type. */
+    val typedLines get() = lines.filter { !byCards || !it.pickable }
     val supremacies get() = Supremacy.entries.filter { it.expansion == null || it.expansion in expansions }
 
     /** [supremacy], unless its expansion is no longer in play. */
@@ -73,13 +86,18 @@ data class Game(
         }
     }
 
+    /** All the points [player] has from picked pieces. */
+    fun picked(player: Int) = Line.entries.sumOf { picked(player, it) }
+
+    private fun points(player: Int, line: Line) = if (byCards && line.pickable) picked(player, line) else line.points(typed(player, line))
+
     private fun typed(player: Int, line: Line) = players[player].values[line] ?: 0
 
     fun scores() = players.mapIndexed { i, player ->
-        val parts = lines.map { it.title to it.points(typed(i, it)) + picked(i, it) } +
+        val parts = lines.map { it.title to points(i, it) } +
             ("Military" to (if (i == 0) military else -military).coerceAtLeast(0))
         val temples = if (Expansion.PANTHEON in expansions) listOf("Grand Temples" to TEMPLE_POINTS[player.temples]) else emptyList()
-        Score(labels[i], parts + temples, tiebreak = typed(i, Line.CIVILIAN) + picked(i, Line.CIVILIAN))
+        Score(labels[i], parts + temples, tiebreak = points(i, Line.CIVILIAN))
     }
 
     fun headline() = won?.let { "${labels[supreme]} wins by ${it.title.lowercase()} supremacy" } ?: headline(ranked(scores()), "blue cards")

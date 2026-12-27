@@ -6,20 +6,21 @@ Tapping the cards you own beats adding up blue cards and guilds by hand.
 
 ## Behavior
 
-- The sheet has a "Pick cards" button. It opens a screen where you choose a player, then tap their cards, wonders and progress tokens. A piece has one owner, so tapping one the other player has moves it.
-- Picked points are added to what is typed on the same line, and shown under it. So totals can still be typed instead.
+- Setup ends in a choice for the whole game: **Pick cards** or **Enter totals**. Edit setup leads back to it. What was entered on the other path is kept, but doesn't count.
+- Pick cards goes through one player at a time, then to the score sheet for coins, military and the rest. The player's name and points stay in a bar at the top, in a different color for each player, and the button says whose cards are next.
+- The sheet shows each player's points from cards, with a button to change them.
+- A piece has one owner. The other player's pieces say whose they are; tapping one takes it.
 - Guilds are worked out from the picked cards of the city with the most of that color, from the wonders picked, or from the coins typed. Each picked guild says what it counted.
 - Brown, gray and red cards score nothing themselves, so they are listed only while a guild that counts them is picked.
-- A supremacy victory hides the button, since points don't matter.
 
 ## Not in this step
 
-Pantheon and Agora pieces. Their points are typed, along with anything they add to Mathematics or the guilds.
+Pantheon and Agora pieces. When picking cards with an expansion, the sheet has lines to type the points of its wonders and progress tokens.
 
 ## Approaches
 
-1. **Picked plus typed (picked).** Expansion pieces and quick totals both still work. Entering the same card both ways counts it twice, which the line under the field makes visible.
-2. **Picked replaces typed.** Can't double count, but leaves nowhere to put an expansion wonder's points.
+1. **Choose a path (picked).** Clear about what counts, and nothing can count twice.
+2. **Picked plus typed on one sheet.** Built first. It wasn't clear which to use, and its player tabs were easy to miss.
 
 ## Card data
 
