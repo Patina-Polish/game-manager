@@ -27,7 +27,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -42,7 +41,6 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -50,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.lilott8apps.gamemanager.R
+import com.lilott8apps.gamemanager.ui.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,20 +73,6 @@ private val CardSet.icon
 @Composable
 fun TrackerApp(game: Game?, onChange: (Game?) -> Unit) {
     if (game == null) SetupScreen(onSave = onChange) else GameScreen(game, onChange)
-}
-
-/** Sets the parts of a screen apart. None looks like the green, yellow, amber or red that mean something elsewhere. */
-private enum class Accent(private val light: Color, private val dark: Color) {
-    VIOLET(Color(0xFF6A3FA0), Color(0xFFCDB4F2)),
-    BLUE(Color(0xFF1F5FA8), Color(0xFF9CC4F5)),
-    CYAN(Color(0xFF006876), Color(0xFF86D5E3)),
-    PINK(Color(0xFFA03468), Color(0xFFF3AFCB));
-
-    val color @Composable get() = if (isSystemInDarkTheme()) dark else light
-    val onColor @Composable get() = if (isSystemInDarkTheme()) Color.Black else Color.White
-
-    /** A soft background for a card. */
-    val tint @Composable get() = color.copy(alpha = 0.1f).compositeOver(MaterialTheme.colorScheme.surfaceContainerHighest)
 }
 
 /** Same order as [CardSet.categories]. */
@@ -686,59 +671,6 @@ private fun Modifier.speakFact(knowledge: Knowledge, card: String): Modifier {
     return semantics { contentDescription = fact }
 }
 
-/** Scrolling content with its main button pinned below. */
-@Composable
-private fun Form(
-    action: String,
-    enabled: Boolean,
-    onAction: () -> Unit,
-    modifier: Modifier = Modifier,
-    hint: String? = null,
-    warning: String? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(modifier.fillMaxSize()) {
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            content = content,
-        )
-        HorizontalDivider()
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            if (hint != null) Text(hint, style = MaterialTheme.typography.bodyMedium)
-            if (warning != null) Text(warning, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-            Button(onAction, Modifier.fillMaxWidth(), enabled) { Text(action) }
-        }
-    }
-}
-
-@Composable
-private fun Section(title: String, icon: Int? = null, accent: Accent? = null, content: @Composable ColumnScope.() -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = if (accent == null) CardDefaults.cardColors() else CardDefaults.cardColors(accent.tint, colors.onSurface),
-    ) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp)) {
-            Heading(title, icon, accent = accent)
-            content()
-        }
-    }
-}
-
-@Composable
-private fun Heading(text: String, icon: Int? = null, style: TextStyle = MaterialTheme.typography.titleMedium, accent: Accent? = null) {
-    val color = accent?.color ?: LocalContentColor.current
-    Row(
-        Modifier.padding(top = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) Icon(painterResource(icon), null, tint = color)
-        Text(text, Modifier.semantics { heading() }, color = color, style = style)
-    }
-}
-
 /** Known cards are yellow with a badge for the holder; the solution is green. Cards in doubt get a "?" and no color. */
 @Composable
 private fun CardChips(knowledge: Knowledge, cards: List<String>, picked: String?, accent: Accent, onClick: (String) -> Unit) {
@@ -780,52 +712,4 @@ private fun CardChips(knowledge: Knowledge, cards: List<String>, picked: String?
             )
         }
     }
-}
-
-/** Selected chips are solid: the default tint vanishes in a monochrome system theme. */
-@Composable
-private fun chipColors(accent: Accent? = null): SelectableChipColors {
-    val text = accent?.onColor ?: MaterialTheme.colorScheme.inverseOnSurface
-    return FilterChipDefaults.filterChipColors(
-        selectedContainerColor = accent?.color ?: MaterialTheme.colorScheme.inverseSurface, selectedLabelColor = text, selectedLeadingIconColor = text,
-    )
-}
-
-/** Known cards keep their color when picked, so the outline is what marks them. */
-@Composable
-private fun chipBorder(selected: Boolean) = FilterChipDefaults.filterChipBorder(
-    enabled = true, selected = selected,
-    selectedBorderColor = MaterialTheme.colorScheme.onSurface, selectedBorderWidth = 3.dp,
-)
-
-@Composable
-private fun <T> Chips(
-    options: List<T>,
-    selected: (T) -> Boolean,
-    label: (T) -> String,
-    icon: ((T) -> Int)? = null,
-    accent: Accent? = null,
-    onClick: (T) -> Unit,
-) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach {
-            FilterChip(
-                selected(it), { onClick(it) }, { Text(label(it)) },
-                leadingIcon = icon?.let { icon -> { Icon(painterResource(icon(it)), null, Modifier.size(FilterChipDefaults.IconSize)) } },
-                colors = chipColors(accent),
-                border = chipBorder(selected(it)),
-            )
-        }
-    }
-}
-
-@Composable
-private fun Confirm(title: String, text: String, action: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(text) },
-        confirmButton = { TextButton({ onDismiss(); onConfirm() }) { Text(action) } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
-    )
 }

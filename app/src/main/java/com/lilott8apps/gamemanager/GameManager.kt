@@ -20,10 +20,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.lilott8apps.gamemanager.clue.ClueApp
+import com.lilott8apps.gamemanager.sevenwonders.SevenWondersApp
+import com.lilott8apps.gamemanager.sevenwondersduel.DuelApp
 
 /** The games on the list, in order. Each keeps its code in its own package. */
 private enum class GameApp(val title: String, val icon: Int, val content: @Composable () -> Unit) {
     CLUE("Clue", R.drawable.ic_classic, { ClueApp() }),
+    DUEL("7 Wonders Duel", R.drawable.ic_duel, { DuelApp() }),
+    SEVEN_WONDERS("7 Wonders", R.drawable.ic_wonders, { SevenWondersApp() }),
 }
 
 @Composable
