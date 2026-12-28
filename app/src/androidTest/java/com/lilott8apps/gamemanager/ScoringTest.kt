@@ -122,6 +122,37 @@ class ScoringTest {
     }
 
     @Test
+    fun picksArmadaAndEdificePieces() {
+        open("7 Wonders")
+        listOf("Armada", "Edifice").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        tap("Pick cards")
+
+        listOf("Port Customs", "Dry Hold", "Royal Archipelago", "4 (6 points)", "5 (level 3)").forEach {
+            rule.onNodeWithText(it).performScrollTo().performClick()
+        }
+        rule.onNodeWithText("Port Customs: 6 points, double your commercial level").assertExists()
+        rule.onAllNodesWithText("1 pawn")[1].performScrollTo().performClick() // from age II
+        tap("Next: Player 2's cards")
+        rule.onNodeWithText("Dry Hold (Player 1's)").performScrollTo().assertIsNotEnabled()
+        tap("Next: Player 3's cards")
+        // One stage at a time, so that each adds its halves to what is on screen.
+        listOf("Carthage", "Night", "Stage 1", "Coins and 4 points", "Stage 2", "Science symbol").forEach {
+            rule.onNodeWithText(it).performScrollTo().performClick()
+        }
+        tap("Done with Player 3")
+
+        rule.onNodeWithText("Player 3: 5 points").assertExists()
+        rule.onNodeWithText("Player 1: 19 points").assertExists()
+        rule.onNodeWithText("Amphitheater").performScrollTo().performClick()
+        rule.onNodeWithText("Amphitheater was finished").performScrollTo().performClick()
+        rule.onNodeWithText("Player 1: 20 points").assertExists()
+        rule.onNodeWithContentDescription("Islands, Player 1").assertDoesNotExist()
+        enter("Edifice debt, Player 1", "2")
+        tap("Results")
+        rule.onNodeWithText("Commercial (yellow) 6 · Shipyard 6 · Islands 7 · Edifice 1 · Edifice debt -2").assertExists()
+    }
+
+    @Test
     fun scoresDuelByPointsAndBySupremacy() {
         open("7 Wonders Duel")
         rule.onNodeWithText("Agora").performClick()

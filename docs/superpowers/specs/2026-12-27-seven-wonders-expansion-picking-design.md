@@ -42,7 +42,7 @@ We own all four expansions. Their pieces are the hardest to add up by hand: lead
 
 ## Step 3: Armada and Edifice
 
-- Armada's age cards join their colors, so guilds and yellow cards count them. There is one of each. The three for 4 or more players are left out with 3.
+- Armada's age cards join their colors, so guilds and yellow cards count them. There is one of each. The five for 4 or more players are left out with 3.
 - Islands are listed by level. Those that score nothing are a number to enter, for the Sheltered Archipelago.
 - The blue and yellow fleets' spaces are tapped, from 0 to 6. Blue scores 0, 1, 2, 4, 6, 8 or 10. Yellow's commercial level is 0, 1, 1, 2, 2, 3 or 4, for Port Customs and the Lush Archipelago.
 - Cards and islands that add a symbol "you have the most of" join the science calculation.

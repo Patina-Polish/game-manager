@@ -60,7 +60,7 @@ fun SevenWondersApp() {
     }
     val ranked = ranked(game.scores())
     ScoreScreen(TITLE, headline(ranked, "coins"), ranked, { saved = game.copy(started = false) }, { saved = game.again() }) {
-        if (game.byCards) PickedSection("Cards and wonder", names, game::picked) { picking = it; changing = true }
+        if (game.byCards) PickedSection("Everything picked", names, game::picked) { picking = it; changing = true }
         if (game.byCards) Section(Line.MILITARY.title, accent = Line.MILITARY.accent) {
             Text("Enter how many tokens of each kind.", style = MaterialTheme.typography.bodySmall)
             game.players.forEachIndexed { i, player ->
@@ -68,6 +68,7 @@ fun SevenWondersApp() {
                 Counts(names[i], Token.entries, { it.title }, player.tokens) { tokens -> player(i) { it.copy(tokens = tokens) } }
             }
         }
+        if (game.byCards && Expansion.EDIFICE in game.expansions) EdificeSection(game) { saved = it }
         game.typedLines.forEach { line ->
             LineEntry(line.title, line.hint, names, game.players.map { it.values[line] }, line.accent, line.negative) { i, value ->
                 player(i) { it.copy(values = it.values.with(line, value)) }
@@ -75,7 +76,7 @@ fun SevenWondersApp() {
         }
         Section("Science (green)", accent = Accent.CYAN) {
             Text(
-                (if (game.byCards) "Enter only symbols you couldn't pick, such as an island's." else "Enter how many of each symbol.") +
+                (if (game.byCards) "Enter only symbols you couldn't pick, such as an unlisted wonder's." else "Enter how many of each symbol.") +
                     " \"Any\" is for symbols you choose, and goes where it scores most.",
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -96,10 +97,7 @@ private fun PickCards(game: Game, player: Int, action: String, onChange: (Game) 
     val current = game.players[player]
     fun change(new: Player) = onChange(game.copy(players = game.players.changed(player) { new }))
     PickScreen(names, player, game.picked(player), action, onDone) {
-        Text(
-            "Cards are from the second edition." + if (Line.EXTRA in game.lines) " Armada and Edifice cards go on the score sheet." else "",
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Text("Cards are from the second edition.", style = MaterialTheme.typography.bodyMedium)
         WonderSection(game, player, ::change)
         game.kinds.forEach { kind ->
             Section(kind.title, accent = kind.accent) {
@@ -112,7 +110,7 @@ private fun PickCards(game: Game, player: Int, action: String, onChange: (Game) 
                     note(card)?.let { Text("${card.title}: ${points(game.points(player, card))}, $it", style = MaterialTheme.typography.bodySmall) }
                 }
                 if (kind.expansion != null) {
-                    val others = if (kind == Kind.LEADER) "Other leaders" else "Other ${kind.color} cards"
+                    val others = "Other ${kind.plural}"
                     Text(
                         "$others score nothing themselves, but some cards count them." + if (kind == Kind.LEADER) " Leave out buried leaders." else "",
                         style = MaterialTheme.typography.bodySmall,
@@ -121,8 +119,61 @@ private fun PickCards(game: Game, player: Int, action: String, onChange: (Game) 
                         change(current.copy(others = current.others.with(kind, it)))
                     }
                 }
-                if (Card.SCIENTISTS_GUILD in current.cards && kind == Kind.GUILD) {
-                    Text("Scientists Guild: its symbol counts under science, where it scores most.", style = MaterialTheme.typography.bodySmall)
+                current.cards.filter { it in game.cards(kind) && it.symbol == Symbol.ANY }.forEach {
+                    Text("${it.title}: its symbol counts under science, where it scores most.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (Expansion.ARMADA in game.expansions) Section("Shipyard") {
+            Text("Blue fleet's space", style = MaterialTheme.typography.labelLarge)
+            Chips((0..LAST_SPACE).toList(), { it == current.blueFleet }, { "$it (${points(FLEET_POINTS[it])})" }, accent = Accent.BLUE) {
+                change(current.copy(blueFleet = it))
+            }
+            Text("Yellow fleet's space", style = MaterialTheme.typography.labelLarge)
+            Chips((0..LAST_SPACE).toList(), { it == current.yellowFleet }, { "$it (level ${COMMERCIAL_LEVELS[it]})" }) {
+                change(current.copy(yellowFleet = it))
+            }
+        }
+        if (Expansion.EDIFICE in game.expansions) Section("Participation pawns") {
+            Text("What they earn depends on the edifices chosen on the score sheet.", style = MaterialTheme.typography.bodySmall)
+            AGES.forEach { age ->
+                Text(ageTitle(age), style = MaterialTheme.typography.labelLarge)
+                Chips((0..MAX_PAWNS).toList(), { it == (current.pawns[age] ?: 0) }, { if (it == 1) "1 pawn" else "$it pawns" }) { pawns ->
+                    change(current.copy(pawns = current.pawns.with(age, pawns.takeIf { it > 0 })))
+                }
+            }
+        }
+    }
+}
+
+/** The most pawns a player can have from one age: their own, and one from a stage of Ur. */
+private const val MAX_PAWNS = 2
+
+private fun ageTitle(age: Int) = "Age " + "I".repeat(age + 1)
+
+/** The edifices of this game, which are the same for everyone, and what each player's pawns earn. */
+@Composable
+private fun EdificeSection(game: Game, onChange: (Game) -> Unit) {
+    val names = game.labels
+    Section("Edifices") {
+        Text("Choose the edifice of each age, and whether it was finished. Only then do pawns earn anything.", style = MaterialTheme.typography.bodySmall)
+        AGES.forEach { age ->
+            val chosen = game.edifices[age]
+            Text(ageTitle(age), style = MaterialTheme.typography.labelLarge)
+            Chips(Edifice.entries.filter { it.age == age }, { it == chosen }, { it.title }) {
+                onChange(game.copy(edifices = if (it == chosen) game.edifices - age else game.edifices + (age to it)))
+            }
+            // Not an early return: inside a loop, Compose would then mix up what it remembers for each age.
+            if (chosen != null) {
+                Chips(listOf("${chosen.title} was finished"), { age in game.finished }, { it }, accent = Accent.VIOLET) {
+                    onChange(game.copy(finished = if (age in game.finished) game.finished - age else game.finished + age))
+                }
+                if (age in game.finished) {
+                    Text(
+                        if (chosen.note == null) "Its reward isn't points. Include any coins and tokens it gave."
+                        else "Each pawn earns ${chosen.note}. " + names.indices.joinToString { "${names[it]}: ${points(game.edifice(it, age))}" },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }
@@ -156,16 +207,18 @@ private fun WonderSection(game: Game, player: Int, onChange: (Player) -> Unit) {
         Text("Stages built", style = MaterialTheme.typography.labelLarge)
         Chips(stages.indices.toList(), { it in current.built }, { "Stage ${it + 1}${stages[it].label}" }) { onChange(current.tapped(it)) }
         stages.forEachIndexed { i, stage ->
-            if (stage.halves == null || i !in current.built) return@forEachIndexed
-            Text("Which half of stage ${i + 1}?", style = MaterialTheme.typography.labelLarge)
-            Chips(listOf(true, false), { it == current.halves[i] }, { if (it) stage.halves.first else stage.halves.second }) {
-                onChange(current.copy(halves = current.halves + (i to it)))
+            if (stage.halves != null && i in current.built) {
+                Text("Which half of stage ${i + 1}?", style = MaterialTheme.typography.labelLarge)
+                Chips(listOf(true, false), { it == current.halves[i] }, { if (it) stage.halves.first else stage.halves.second }) {
+                    onChange(current.copy(halves = current.halves + (i to it)))
+                }
             }
         }
         stages.forEachIndexed { i, stage ->
-            if (!stage.buries || i !in current.built) return@forEachIndexed
-            val cost = "Cost of the leader buried at stage ${i + 1}"
-            NumberField(cost, "$cost, ${names[player]}", current.buried[i], digits = 1) { onChange(current.copy(buried = current.buried.with(i, it))) }
+            if (stage.buries && i in current.built) {
+                val cost = "Cost of the leader buried at stage ${i + 1}"
+                NumberField(cost, "$cost, ${names[player]}", current.buried[i], digits = 1) { onChange(current.copy(buried = current.buried.with(i, it))) }
+            }
         }
     }
 }
@@ -193,7 +246,7 @@ private fun note(card: Card): String? {
     return when {
         card.rule != null -> card.rule.note
         card.countsStages -> "counting $whose wonder stages"
-        card.counts.isNotEmpty() -> "counting $whose ${card.counts.joinToString(" and ") { it.color }}${if (Kind.LEADER in card.counts) "s" else " cards"}"
+        card.counts.isNotEmpty() -> "counting $whose " + (card.counts.singleOrNull()?.plural ?: (card.counts.joinToString(" and ") { it.color } + " cards"))
         else -> null
     }
 }

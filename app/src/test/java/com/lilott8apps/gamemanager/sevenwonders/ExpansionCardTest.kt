@@ -120,10 +120,6 @@ class ExpansionCardTest {
         assertEquals(0, player.choosing(Wonder.ABU_SIMBEL, false).buried.size)
     }
 
-    @Test fun onlyArmadaAndEdificeCardsAreStillTyped() {
-        fun lines(vararg e: Expansion) = game(expansions = e.toSet()).typedLines
-        listOf(Line.EXTRA, Line.LEADERS, Line.BLACK).forEach { assertFalse(it in lines(Expansion.LEADERS, Expansion.CITIES)) }
-        assertTrue(Line.DEBT in lines(Expansion.CITIES))
-        assertTrue(Line.EXTRA in lines(Expansion.EDIFICE))
-    }
+    @Test fun onlyDebtIsStillTyped() =
+        assertEquals(listOf(Line.DEBT), game().typedLines.filter { it.expansion != null })
 }

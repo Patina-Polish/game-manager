@@ -10,7 +10,7 @@ class CardTest {
 
     @Test fun copiesFillEveryHand() {
         for (players in 3..7) {
-            val copies = Card.entries.filter { !it.kind.unique }.sumOf { it.copies(players) }
+            val copies = Card.entries.filter { !it.unique }.sumOf { it.copies(players) }
             assertEquals(3 * 7 * players, copies + players + 2) // and the guilds
         }
         assertEquals(10, Card.entries.count { it.kind == Kind.GUILD && it.needs.isEmpty() && !it.promo })
@@ -26,13 +26,6 @@ class CardTest {
         assertEquals(3 + 2 + 1, game.copy(byCards = false).scores().first().total)
         assertFalse(Line.CIVILIAN in game.typedLines)
         assertTrue(Line.CIVILIAN in game.copy(byCards = false).typedLines)
-    }
-
-    @Test fun expansionCardsAreTypedWhenPicking() {
-        val game = game(setOf(), setOf(), setOf())
-        assertFalse(Line.EXTRA in game.typedLines)
-        assertTrue(Line.EXTRA in game.copy(expansions = setOf(Expansion.ARMADA)).typedLines)
-        assertFalse(Line.EXTRA in game.copy(expansions = setOf(Expansion.ARMADA), byCards = false).typedLines)
     }
 
     @Test fun yellowCardsCountTheirOwnCity() {

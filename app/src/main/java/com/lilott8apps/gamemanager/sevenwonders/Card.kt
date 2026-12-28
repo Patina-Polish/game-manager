@@ -1,7 +1,7 @@
 package com.lilott8apps.gamemanager.sevenwonders
 
 /**
- * A color of cards, or leaders, and the [line] their points go on, if they have any. Green cards score as science.
+ * A color of cards, or leaders or islands, and the [line] their points go on, if they have any. Green cards score as science.
  * [unique]: there is one of each.
  */
 enum class Kind(val title: String, val color: String, val line: Line? = null, val unique: Boolean = false, val expansion: Expansion? = null) {
@@ -14,6 +14,13 @@ enum class Kind(val title: String, val color: String, val line: Line? = null, va
     GUILD("Guilds (purple)", "purple", Line.GUILDS, unique = true),
     BLACK("Black cards", "black", Line.BLACK, unique = true, Expansion.CITIES),
     LEADER("Leaders", "leader", Line.LEADERS, unique = true, Expansion.LEADERS),
+    ISLAND("Islands", "island", Line.ISLANDS, unique = true, Expansion.ARMADA);
+
+    /** Whether they are played in the three ages. */
+    val ofAges get() = this != LEADER && this != ISLAND
+
+    /** What to call several. */
+    val plural get() = if (ofAges) "$color cards" else "${color}s"
 }
 
 /** Whose cards or wonder stages a card scores for. */
@@ -28,17 +35,18 @@ private fun most(what: String, count: (Player) -> Int) = Rule("5 if you have mor
     if (neighbors.all { count(player) > count(it) }) 5 else 0
 }
 
-private fun most(kind: Kind) = most("${kind.color} cards") { it.count(kind) }
+private fun most(kind: Kind) = most(kind.plural) { it.count(kind) }
 
 /** How it changes the symbols, which score as science. */
 private fun science(note: String) = own("$note, under science") { 0 }
 
+private const val MOST = "adding a symbol you have the most of"
 private const val COPIES = "copying a symbol of your neighbors' green cards"
 
 /**
- * A card of the second edition. A copy joins the game at each player count in [added], such as 3 and 5, unless its kind is
- * [unique][Kind.unique]. Gray cards come in two ages, but nobody can build the same name twice, so they are listed once.
- * Black cards and leaders that don't score are left out: a player enters how many [others][Player.others] they have.
+ * A card of the second edition. A copy joins the game at each player count in [added], such as 3 and 5. If it is [unique],
+ * there is one, from that many players on. Gray cards come in two ages, but nobody can build the same name twice, so they are listed once.
+ * Black cards, leaders and islands that don't score are left out: a player enters how many [others][Player.others] they have.
  *
  * [points] are its own or, if it counts something, for each [counts] card or wonder stage found [where] it looks. A [rule]
  * replaces them.
@@ -204,7 +212,7 @@ enum class Card(
     ),
     ARISTOTLE("Aristotle", Kind.LEADER, rule = science("making each set of symbols worth 10")),
     AGANICE("Aganice", Kind.LEADER, rule = science("swapping one symbol")),
-    ENHEDUANIA("Enheduania", Kind.LEADER, rule = science("adding a symbol you have the most of")),
+    ENHEDUANIA("Enheduania", Kind.LEADER, rule = science(MOST)),
     PHRYNE("Phryne", Kind.LEADER, rule = most(Kind.CIVILIAN)),
     CORNELIA("Cornelia", Kind.LEADER, rule = most(Kind.COMMERCIAL)),
     EURYPTYLE("Euryptyle", Kind.LEADER, rule = most(Kind.MILITARY)),
@@ -219,14 +227,60 @@ enum class Card(
     ),
     AGRIPPINA("Agrippina", Kind.LEADER, rule = own("7 if you have no other leader") { if (it.count(Kind.LEADER) == 1) 7 else 0 }),
     ASPASIA("Aspasia", Kind.LEADER, points = 2, with = Expansion.CITIES),
-    DARIUS("Darius", Kind.LEADER, points = 1, counts = setOf(Kind.BLACK), with = Expansion.CITIES);
+    DARIUS("Darius", Kind.LEADER, points = 1, counts = setOf(Kind.BLACK), with = Expansion.CITIES),
+
+    DRY_HOLD("Dry Hold", Kind.CIVILIAN, with = Expansion.ARMADA),
+    CONSTRUCTION_ZONE("Construction Zone", Kind.CIVILIAN, with = Expansion.ARMADA),
+    SHIP_REPAIR("Ship Repair", Kind.CIVILIAN, points = 2, with = Expansion.ARMADA),
+    BOATHOUSE("Boathouse", Kind.CIVILIAN, points = 3, with = Expansion.ARMADA),
+    HARBOR_MASTERS_OFFICE("Harbor Master's Office", Kind.CIVILIAN, points = 4, with = Expansion.ARMADA),
+    NAVAL_HEADQUARTERS("Naval Headquarters", Kind.CIVILIAN, points = 5, with = Expansion.ARMADA),
+    PIRATE_HIDEOUT("Pirate Hideout", Kind.COMMERCIAL, with = Expansion.ARMADA),
+    EASTERN_EMPORIUM("Eastern Emporium", Kind.COMMERCIAL, 4, with = Expansion.ARMADA),
+    PIRATES_DEN("Pirate's Den", Kind.COMMERCIAL, with = Expansion.ARMADA),
+    WESTERN_EMPORIUM("Western Emporium", Kind.COMMERCIAL, 4, with = Expansion.ARMADA),
+    PIRATE_CREW("Pirate Crew", Kind.COMMERCIAL, points = 4, with = Expansion.ARMADA),
+    PORT_CUSTOMS("Port Customs", Kind.COMMERCIAL, rule = own("double your commercial level") { 2 * it.commercialLevel }, with = Expansion.ARMADA),
+    COASTAL_DEFENSES("Coastal Defenses", Kind.MILITARY, with = Expansion.ARMADA),
+    PONTOON("Pontoon", Kind.MILITARY, 4, with = Expansion.ARMADA),
+    FORTIFIED_PORT("Fortified Port", Kind.MILITARY, with = Expansion.ARMADA),
+    BALLISTA("Ballista", Kind.MILITARY, 4, with = Expansion.ARMADA),
+    COASTAL_FORTIFICATIONS("Coastal Fortifications", Kind.MILITARY, with = Expansion.ARMADA),
+    PIER("Pier", Kind.MILITARY, 4, with = Expansion.ARMADA),
+    HELMSMANS_REST("Helmsman's Rest", Kind.SCIENCE, with = Expansion.ARMADA),
+    CABINET_OF_EXPLORERS("Cabinet of Explorers", Kind.SCIENCE, rule = science(MOST), with = Expansion.ARMADA),
+    CARTOGRAPHERS_OFFICE("Cartographer's Office", Kind.SCIENCE, with = Expansion.ARMADA),
+    NAVIGATION_FIRM("Navigation Firm", Kind.SCIENCE, rule = science(MOST), with = Expansion.ARMADA),
+    NAUTICAL_ARCHIVES("Nautical Archives", Kind.SCIENCE, with = Expansion.ARMADA),
+    CIRCLE_OF_CAPTAINS("Circle of Captains", Kind.SCIENCE, rule = science(MOST), with = Expansion.ARMADA),
+
+    /** Islands, from level 1 to 3. */
+    INHABITED_ISLAND("Inhabited Island", Kind.ISLAND, points = 3),
+    OASIS_OF_STATUES("Oasis of Statues", Kind.ISLAND, points = 5),
+    PIRATE_OASIS("Pirate Oasis", Kind.ISLAND, points = 3),
+    GOLDEN_ARCHIPELAGO("Golden Archipelago", Kind.ISLAND, symbol = Symbol.ANY),
+    EMERALD_ARCHIPELAGO("Emerald Archipelago", Kind.ISLAND, rule = science(MOST)),
+    ROYAL_ARCHIPELAGO("Royal Archipelago", Kind.ISLAND, points = 7),
+    LUSH_ARCHIPELAGO("Lush Archipelago", Kind.ISLAND, rule = own("double your commercial level") { 2 * it.commercialLevel }),
+    RAINBOW_ARCHIPELAGO(
+        "Rainbow Archipelago", Kind.ISLAND,
+        rule = own("1 for each card of the color you have the most of") { player -> Kind.entries.filter { it.ofAges }.maxOf(player::count) },
+    ),
+    SHELTERED_ARCHIPELAGO("Sheltered Archipelago", Kind.ISLAND, points = 2, counts = setOf(Kind.ISLAND)),
+
+    ENGINEERS_GUILD(
+        "Engineers Guild", Kind.GUILD, with = Expansion.EDIFICE,
+        rule = own("7 if you have a pawn from each age") { player -> if (AGES.all { (player.pawns[it] ?: 0) > 0 }) 7 else 0 },
+    );
+
+    val unique = kind.unique || with == Expansion.ARMADA
 
     /** The expansions it is played with. */
     val needs = setOfNotNull(kind.expansion, with)
 
     /** How many there are with this many players. The list has no counts for 8, so then there is one each. */
     fun copies(players: Int) = when {
-        kind.unique -> 1
+        unique -> if (added.all { it <= players }) 1 else 0
         players > 7 -> players
         else -> added.count { it <= players }
     }

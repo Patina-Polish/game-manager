@@ -6,7 +6,7 @@ import java.io.Serializable
 
 enum class Expansion(val title: String) { LEADERS("Leaders"), CITIES("Cities"), ARMADA("Armada"), EDIFICE("Edifice") }
 
-/** A line of the score pad that is one number. Science has its own entry. [extra]: for expansion cards, which can't be picked. */
+/** A line of the score pad that is one number. Science has its own entry. [extra]: only when picking cards. */
 enum class Line(
     val title: String, val hint: String? = null, val expansion: Expansion? = null, val negative: Boolean = false, val extra: Boolean = false,
 ) {
@@ -23,14 +23,14 @@ enum class Line(
     FLEET("Shipyard", "Points your fleets reached.", Expansion.ARMADA),
     ISLANDS("Islands", expansion = Expansion.ARMADA),
     EDIFICE("Edifice", "Participation pawns minus Edifice debt tokens.", Expansion.EDIFICE, negative = true),
-    EXTRA("Expansion cards", "Blue, yellow and purple cards you couldn't pick. Add what picked cards score for any cards you couldn't pick.", extra = true);
+    EDIFICE_DEBT("Edifice debt", "Enter the points lost to Edifice debt tokens. They are subtracted.", Expansion.EDIFICE, extra = true);
 
     /** Whether its points are worked out when picking cards. */
-    val pickable get() = this == MILITARY || this == WONDER || Kind.entries.any { it.line == this }
+    val pickable get() = this == MILITARY || this == WONDER || this == FLEET || this == EDIFICE || Kind.entries.any { it.line == this }
 
     fun points(entered: Int) = when (this) {
         COINS -> entered / 3
-        DEBT -> -entered
+        DEBT, EDIFICE_DEBT -> -entered
         else -> entered
     }
 }
@@ -60,9 +60,15 @@ data class Player(
     val stages: Int = 0,
     val finished: Boolean = false,
     val tokens: Map<Token, Int> = emptyMap(),
-    /** How many black cards and leaders they have that aren't listed. */
+    /** How many black cards, leaders and islands they have that aren't listed. */
     val others: Map<Kind, Int> = emptyMap(),
+    /** The spaces their fleets reached, up to [LAST_SPACE]. */
+    val blueFleet: Int = 0,
+    val yellowFleet: Int = 0,
+    /** How many participation pawns they have from each of the [AGES]. */
+    val pawns: Map<Int, Int> = emptyMap(),
 ) : Serializable {
+    val commercialLevel get() = COMMERCIAL_LEVELS[yellowFleet]
     val coins get() = values[Line.COINS] ?: 0
     fun count(token: Token) = tokens[token] ?: 0
     val victories get() = (Token.entries - Token.DEFEAT).sumOf(::count)
@@ -94,20 +100,29 @@ data class Player(
     )
 }
 
+/** The last space of a fleet's track. */
+const val LAST_SPACE = 6
+
+/** What each space of the blue fleet's track is worth, and the commercial level at each of the yellow fleet's. */
+val FLEET_POINTS = listOf(0, 1, 2, 4, 6, 8, 10)
+val COMMERCIAL_LEVELS = listOf(0, 1, 1, 2, 2, 3, 4)
+
 /** [players] are in seating order. */
 data class Game(
     val players: List<Player> = List(MIN_PLAYERS) { Player() },
     val expansions: Set<Expansion> = emptySet(),
     /** Whether the [pickable][Line.pickable] lines and science come from picked cards, wonders and tokens, not from what was typed. */
     val byCards: Boolean = false,
+    /** The edifice of each of the [AGES], once chosen. */
+    val edifices: Map<Int, Edifice> = emptyMap(),
+    /** The ages whose edifice was finished. */
+    val finished: Set<Int> = emptySet(),
     /** Whether setup is done. */
     val started: Boolean = false,
 ) : Serializable {
     val labels get() = players.mapIndexed { i, it -> label(it.name, i) }
     val lines
-        get() = Line.entries.filter {
-            if (it.extra) byCards && (Expansion.ARMADA in expansions || Expansion.EDIFICE in expansions) else it.expansion == null || it.expansion in expansions
-        }
+        get() = Line.entries.filter { (it.expansion == null || it.expansion in expansions) && (byCards || !it.extra) }
 
     /** The [lines] to type. */
     val typedLines get() = lines.filter { !byCards || !it.pickable }
@@ -127,7 +142,9 @@ data class Game(
     /** A player with cards, a wonder or with scores on the sheet stays. */
     fun canRemove(index: Int): Boolean {
         val player = inPlay[index]
-        return players.size > MIN_PLAYERS && player.cards.isEmpty() && player.wonder == null && player.stages == 0 && player.tokens.isEmpty() && player.others.isEmpty() &&
+        return players.size > MIN_PLAYERS && player.cards.isEmpty() && player.others.isEmpty() &&
+            player.wonder == null && player.stages == 0 && player.tokens.isEmpty() &&
+            player.blueFleet == 0 && player.yellowFleet == 0 && player.pawns.isEmpty() &&
             player.symbols.isEmpty() && player.extraSymbols.isEmpty() && player.values.keys.none { it in lines }
     }
 
@@ -146,10 +163,17 @@ data class Game(
         it.kind == kind && expansions.containsAll(it.needs) && (it.copies(players.size) > 0 || holders(it).isNotEmpty())
     }
 
-    /** The players without cards of expansions that aren't ticked, which are kept but don't count. */
+    /** The players without what is from expansions that aren't ticked, which are kept but don't count. */
     private val inPlay
         get() = players.map { player ->
-            player.copy(cards = player.cards.filter { expansions.containsAll(it.needs) }.toSet(), others = player.others.filterKeys { it in kinds })
+            val armada = Expansion.ARMADA in expansions
+            player.copy(
+                cards = player.cards.filter { expansions.containsAll(it.needs) }.toSet(),
+                others = player.others.filterKeys { it in kinds },
+                blueFleet = if (armada) player.blueFleet else 0,
+                yellowFleet = if (armada) player.yellowFleet else 0,
+                pawns = if (Expansion.EDIFICE in expansions) player.pawns else emptyMap(),
+            )
         }
 
     private fun neighbors(player: Int) = inPlay.let { all -> listOf(-1, 1).map { all[(player + it).mod(all.size)] } }
@@ -186,13 +210,32 @@ data class Game(
     fun picked(player: Int, line: Line) = when (line) {
         Line.MILITARY -> players[player].military
         Line.WONDER -> players[player].wonderPoints
+        Line.FLEET -> FLEET_POINTS[inPlay[player].blueFleet]
+        Line.EDIFICE -> AGES.sumOf { edifice(player, it) }
         else -> inPlay[player].cards.filter { it.kind.line == line }.sumOf { points(player, it) }
     }
 
-    /** All the points [player] has from cards and the wonder, with science. */
-    fun picked(player: Int) = (Line.entries - Line.MILITARY).sumOf { picked(player, it) } + science(player)
+    /** What [player]'s pawns from [age] earn. */
+    fun edifice(player: Int, age: Int): Int {
+        val edifice = edifices[age]?.takeIf { age in finished } ?: return 0
+        val own = inPlay[player]
+        val pawns = own.pawns[age] ?: 0
+        return if (edifice == Edifice.AGORA) agora(player, pawns) else pawns * edifice.reward(own)
+    }
 
-    fun science(index: Int): Int {
+    /** The best of [player]'s guilds, [times] more. The Scientists Guild gives another symbol, for what that adds to science. */
+    private fun agora(player: Int, times: Int): Int {
+        val guilds = inPlay[player].cards.filter { it.kind == Kind.GUILD }
+        val best = guilds.maxOfOrNull { points(player, it) } ?: 0
+        val symbols = if (Card.SCIENTISTS_GUILD in guilds) 0..times else 0..0
+        return symbols.maxOf { science(player, more = it) - science(player) + (times - it) * best }
+    }
+
+    /** All the points [player] has from what they picked but [Line.MILITARY], with science. */
+    fun picked(player: Int) = (lines - Line.MILITARY).sumOf { picked(player, it) } + science(player)
+
+    /** [more]: extra symbols of the player's choice. */
+    fun science(index: Int, more: Int = 0): Int {
         val player = inPlay[index]
         fun count(symbol: Symbol) = if (!byCards) player.symbols[symbol] ?: 0 else {
             (player.extraSymbols[symbol] ?: 0) + player.cards.count { it.symbol == symbol } + if (symbol == Symbol.ANY) player.wonderSymbols else 0
@@ -200,10 +243,10 @@ data class Game(
         val aristotle = if (byCards) Card.ARISTOTLE in player.cards else player.aristotle && Expansion.LEADERS in expansions
         val cards = if (byCards) player.cards else emptySet()
         return science(
-            count(Symbol.TABLET), count(Symbol.COMPASS), count(Symbol.GEAR), count(Symbol.ANY), perSet = if (aristotle) 10 else 7,
+            count(Symbol.TABLET), count(Symbol.COMPASS), count(Symbol.GEAR), count(Symbol.ANY) + more, perSet = if (aristotle) 10 else 7,
             copies = listOf(Card.PIGEONHOLE, Card.BAND_OF_SPIES, Card.TORTURE_CHAMBER).count { it in cards },
             copyable = neighbors(index).flatMap { it.cards }.filter { it.kind == Kind.SCIENCE }.mapNotNull { it.symbol }.toSet(),
-            swap = Card.AGANICE in cards, most = if (Card.ENHEDUANIA in cards) 1 else 0,
+            swap = Card.AGANICE in cards, most = MOST_SYMBOLS.count { it in cards },
         )
     }
 
@@ -217,6 +260,10 @@ data class Game(
 }
 
 private const val MIN_PLAYERS = 3
+
+/** Each adds a symbol its owner has the most of. */
+private val MOST_SYMBOLS =
+    listOf(Card.ENHEDUANIA, Card.CABINET_OF_EXPLORERS, Card.NAVIGATION_FIRM, Card.CIRCLE_OF_CAPTAINS, Card.EMERALD_ARCHIPELAGO)
 
 /**
  * The squares of the counts, plus [perSet] for each set of three, with these symbols where they score most:
