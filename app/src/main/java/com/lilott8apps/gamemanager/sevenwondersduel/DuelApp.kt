@@ -116,7 +116,8 @@ private fun PickScreen(game: Game, player: Int, action: String, onChange: (Game)
                         Text(points(game.picked(player)), style = MaterialTheme.typography.bodyMedium)
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = bar, titleContentColor = onBar),
+                navigationIcon = { MenuButton() },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = bar, titleContentColor = onBar, navigationIconContentColor = onBar),
             )
         },
     ) { padding ->

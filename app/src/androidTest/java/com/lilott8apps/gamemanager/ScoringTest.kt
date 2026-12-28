@@ -16,15 +16,16 @@ class ScoringTest {
         rule.setContent { GameManagerApp() }
     }
 
-    @After fun erase() = listOf("sevenwonders", "sevenwondersduel").forEach { save(rule.activity, it, null) }
+    @After fun erase() = listOf("open", "sevenwonders", "sevenwondersduel").forEach { save(rule.activity, it, null) }
 
     private fun back() = rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+    private fun open(game: String) = rule.onNode(hasText(game) and !isSelectable()).performClick()
     private fun tap(text: String) = rule.onNodeWithText(text).performClick()
     private fun enter(field: String, text: String) = rule.onNodeWithContentDescription(field).performScrollTo().performTextInput(text)
 
     @Test
     fun scoresSevenWondersAndKeepsTheGame() {
-        tap("7 Wonders")
+        open("7 Wonders")
         rule.onNodeWithText("Player 1").performTextInput("Ann")
         rule.onNodeWithText("Leaders").performScrollTo().performClick()
         tap("Score")
@@ -43,8 +44,10 @@ class ScoringTest {
         rule.onNodeWithText("12").assertExists() // -3 military, 2 coins, 13 science
 
         back() // to the sheet
-        back() // to the list
-        tap("7 Wonders")
+        listOf("7 Wonders Duel", "7 Wonders").forEach {
+            rule.onNodeWithContentDescription("Open menu").performClick()
+            rule.onNode(hasText(it) and isSelectable()).performClick()
+        }
         rule.onNodeWithContentDescription("Military, Ann").assertTextEquals("-3")
 
         rule.onNodeWithContentDescription("More options").performClick()
@@ -63,7 +66,7 @@ class ScoringTest {
 
     @Test
     fun scoresDuelByPointsAndBySupremacy() {
-        tap("7 Wonders Duel")
+        open("7 Wonders Duel")
         rule.onNodeWithText("Agora").performClick()
         rule.onNodeWithText("Pantheon").performClick()
         tap("Enter totals")
@@ -83,7 +86,7 @@ class ScoringTest {
 
     @Test
     fun picksDuelCardsOnePlayerAtATime() {
-        tap("7 Wonders Duel")
+        open("7 Wonders Duel")
         rule.onNodeWithText("Player 1").performTextInput("Ann")
         rule.onNodeWithText("Player 2").performTextInput("Bob")
         tap("Pick cards")

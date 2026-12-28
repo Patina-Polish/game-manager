@@ -43,7 +43,7 @@ internal fun <E> SetupScreen(
     onRemove: (Int) -> Unit = {},
     onAdd: (() -> Unit)? = null,
 ) {
-    Scaffold(topBar = { TopAppBar({ Text(title) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar({ Text(title) }, navigationIcon = { MenuButton() }) }) { padding ->
         Form(
             action, enabled = problem == null, onAction = onDone, other = other, hint = problem,
             modifier = Modifier.padding(padding).consumeWindowInsets(padding).imePadding(),
@@ -91,7 +91,7 @@ internal fun ScoreScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar({ Text(if (showResults) "Results" else title) }, actions = {
+            TopAppBar({ Text(if (showResults) "Results" else title) }, navigationIcon = { MenuButton() }, actions = {
                 Box {
                     IconButton({ menuOpen = true }) { Icon(painterResource(R.drawable.ic_more_vert), "More options") }
                     DropdownMenu(menuOpen, { menuOpen = false }) {

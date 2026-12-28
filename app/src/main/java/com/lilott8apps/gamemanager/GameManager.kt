@@ -3,25 +3,29 @@ package com.lilott8apps.gamemanager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import com.lilott8apps.gamemanager.clue.ClueApp
 import com.lilott8apps.gamemanager.sevenwonders.SevenWondersApp
 import com.lilott8apps.gamemanager.sevenwondersduel.DuelApp
+import com.lilott8apps.gamemanager.ui.LocalOpenMenu
+import com.lilott8apps.gamemanager.ui.MenuButton
+import kotlinx.coroutines.launch
 
 /** The games on the list, in order. Each keeps its code in its own package. */
 private enum class GameApp(val title: String, val icon: Int, val content: @Composable () -> Unit) {
@@ -32,21 +36,58 @@ private enum class GameApp(val title: String, val icon: Int, val content: @Compo
 
 @Composable
 fun GameManagerApp() {
-    var open by rememberSaveable { mutableStateOf<GameApp?>(null) }
+    var open by rememberSaved<GameApp>("open")
     val app = open
-    if (app == null) {
-        GameList { open = it }
-    } else {
-        // Comes before the game, so that the game's own Back steps win.
-        BackHandler { open = null }
-        app.content()
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    // Keeps each game's place while another is open.
+    val places = rememberSaveableStateHolder()
+    ModalNavigationDrawer(
+        drawerContent = {
+            Menu(app) {
+                open = it
+                scope.launch { drawer.close() }
+            }
+        },
+        drawerState = drawer,
+        gesturesEnabled = drawer.isOpen, // the edge is Android's, for Back
+    ) {
+        val openMenu = {
+            focus.clearFocus() // hides the keyboard
+            scope.launch { drawer.open() }
+            Unit
+        }
+        CompositionLocalProvider(LocalOpenMenu provides openMenu) {
+            if (app == null) GameList { open = it } else places.SaveableStateProvider(app) { app.content() }
+        }
+    }
+    // Added only once open, so that it comes before the game's own Back steps.
+    if (drawer.isOpen) BackHandler { scope.launch { drawer.close() } }
+}
+
+@Composable
+private fun Menu(current: GameApp?, onOpen: (GameApp) -> Unit) {
+    ModalDrawerSheet {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+            Text(stringResource(R.string.app_name), Modifier.padding(16.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            GameApp.entries.forEach {
+                NavigationDrawerItem(
+                    label = { Text(it.title) },
+                    selected = it == current,
+                    onClick = { onOpen(it) },
+                    icon = { Image(painterResource(it.icon), null, Modifier.size(40.dp)) },
+                )
+            }
+        }
     }
 }
 
+/** Shown until a first game is chosen. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GameList(onOpen: (GameApp) -> Unit) {
-    Scaffold(topBar = { TopAppBar({ Text(stringResource(R.string.app_name)) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar({ Text(stringResource(R.string.app_name)) }, navigationIcon = { MenuButton() }) }) { padding ->
         LazyColumn(Modifier.padding(padding)) {
             items(GameApp.entries) {
                 ListItem(

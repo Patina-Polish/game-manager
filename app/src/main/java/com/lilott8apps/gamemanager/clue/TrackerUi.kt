@@ -89,6 +89,7 @@ private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (G
         topBar = {
             TopAppBar(
                 title = { Text(if (old == null) "New game" else "Edit setup") },
+                navigationIcon = { MenuButton() },
                 actions = { if (old != null) TextButton(onCancel) { Text("Cancel") } },
             )
         },
@@ -269,6 +270,7 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text(game.cardSet.title) },
+                navigationIcon = { MenuButton() },
                 actions = {
                     Box {
                         IconButton({ menuOpen = true }) { Icon(painterResource(R.drawable.ic_more_vert), "More options") }

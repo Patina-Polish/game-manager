@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -15,6 +16,16 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.lilott8apps.gamemanager.R
+
+/** Opens the menu of games, if there is one around this screen. */
+internal val LocalOpenMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+/** For the top left of every screen. */
+@Composable
+internal fun MenuButton() {
+    LocalOpenMenu.current?.let { IconButton(it) { Icon(painterResource(R.drawable.ic_menu), "Open menu") } }
+}
 
 /** Sets the parts of a screen apart. None looks like the green, yellow, amber or red that mean something elsewhere. */
 internal enum class Accent(private val light: Color, private val dark: Color) {
