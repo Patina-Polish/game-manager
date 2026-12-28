@@ -70,9 +70,9 @@ class ScoringTest {
         listOf("Ann", "Bob", "Cat").forEachIndexed { i, name -> rule.onNodeWithText("Player ${i + 1}").performTextInput(name) }
         tap("Pick cards")
 
-        listOf("Palace", "Magistrates Guild", "Study").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        listOf("Gizah", "Stage 3 (7 points)", "Palace", "Magistrates Guild", "Study").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
         tap("Next: Bob's cards")
-        rule.onNodeWithText("Palace (Ann's)").performScrollTo().assertIsNotEnabled()
+        listOf("Gizah (Ann's)", "Palace (Ann's)").forEach { rule.onNodeWithText(it).performScrollTo().assertIsNotEnabled() }
         rule.onNodeWithText("Altar").performScrollTo().performClick()
         rule.onNodeWithText("Arena").performScrollTo().performClick()
         rule.onNodeWithText("3").performScrollTo().performClick()
@@ -82,16 +82,18 @@ class ScoringTest {
         tap("Next: Cat's cards")
         tap("Done with Cat")
 
-        rule.onNodeWithText("Ann: 10 points").assertExists()
+        rule.onNodeWithText("Ann: 25 points").assertExists()
         rule.onNodeWithText("Bob: 6 points").assertExists()
         rule.onNodeWithContentDescription("Civilian (blue), Ann").assertDoesNotExist()
         rule.onNodeWithContentDescription("Change Ann's cards").performClick()
         rule.onNodeWithText("Magistrates Guild: 1 point, counting your neighbors' blue cards").assertExists()
         tap("Done with Ann")
+        enter("3 points, Ann", "2")
+        enter("Defeats, Ann", "1")
         enter("Gear, Ann", "1")
         tap("Results")
         rule.onNodeWithText("Ann wins").assertExists()
-        rule.onNodeWithText("Civilian (blue) 8 · Guilds (purple) 1 · Science 4").assertExists()
+        rule.onNodeWithText("Military 5 · Wonder 15 · Civilian (blue) 8 · Guilds (purple) 1 · Science 4").assertExists()
     }
 
     @Test

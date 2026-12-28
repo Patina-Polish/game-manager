@@ -60,7 +60,14 @@ fun SevenWondersApp() {
     }
     val ranked = ranked(game.scores())
     ScoreScreen(TITLE, headline(ranked, "coins"), ranked, { saved = game.copy(started = false) }, { saved = game.again() }) {
-        if (game.byCards) PickedSection("Cards", names, game::picked) { picking = it; changing = true }
+        if (game.byCards) PickedSection("Cards and wonder", names, game::picked) { picking = it; changing = true }
+        if (game.byCards) Section(Line.MILITARY.title, accent = Line.MILITARY.accent) {
+            Text("Enter how many tokens of each kind.", style = MaterialTheme.typography.bodySmall)
+            game.players.forEachIndexed { i, player ->
+                CountsHeader(names[i], player.military)
+                Counts(names[i], Token.entries, { it.title }, player.tokens) { tokens -> player(i) { it.copy(tokens = tokens) } }
+            }
+        }
         game.typedLines.forEach { line ->
             LineEntry(line.title, line.hint, names, game.players.map { it.values[line] }, line.accent, line.negative) { i, value ->
                 player(i) { it.copy(values = it.values.with(line, value)) }
@@ -68,7 +75,7 @@ fun SevenWondersApp() {
         }
         Section("Science (green)", accent = Accent.CYAN) {
             Text(
-                (if (game.byCards) "Enter only symbols that aren't on picked cards, such as a wonder's." else "Enter how many of each symbol.") +
+                (if (game.byCards) "Enter only symbols you couldn't pick, such as a leader's." else "Enter how many of each symbol.") +
                     " \"Any\" is for symbols you choose, and goes where it scores most.",
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -82,7 +89,7 @@ fun SevenWondersApp() {
     }
 }
 
-/** Every card and wonder stage [player] has. */
+/** The wonder and every card [player] has. */
 @Composable
 private fun PickCards(game: Game, player: Int, action: String, onChange: (Game) -> Unit, onDone: () -> Unit) {
     val names = game.labels
@@ -93,6 +100,7 @@ private fun PickCards(game: Game, player: Int, action: String, onChange: (Game) 
             "Cards are from the second edition's base game." + if (game.expansions.isEmpty()) "" else " The score sheet has a line for expansion cards.",
             style = MaterialTheme.typography.bodyMedium,
         )
+        WonderSection(game, player, ::change)
         Kind.entries.forEach { kind ->
             Section(kind.title, accent = kind.accent) {
                 Chips(
@@ -106,16 +114,58 @@ private fun PickCards(game: Game, player: Int, action: String, onChange: (Game) 
                 if (Card.SCIENTISTS_GUILD in current.cards && kind == Kind.GUILD) {
                     Text("Scientists Guild: its symbol counts under science, where it scores most.", style = MaterialTheme.typography.bodySmall)
                 }
-                if (Card.DECORATORS_GUILD in current.cards && kind == Kind.GUILD) {
-                    Chips(listOf("Whole wonder built"), { current.finished }, { it }, accent = kind.accent) { change(current.copy(finished = !current.finished)) }
-                }
             }
-        }
-        Section("Wonder stages built") {
-            Chips((0..MAX_STAGES).toList(), { it == current.stages }, { "$it" }) { change(current.copy(stages = it)) }
         }
     }
 }
+
+/** The wonder of [player] and what is built of it. */
+@Composable
+private fun WonderSection(game: Game, player: Int, onChange: (Player) -> Unit) {
+    val names = game.labels
+    val current = game.players[player]
+    Section("Wonder") {
+        Chips(
+            game.wonders + null, { it == current.wonder },
+            { if (it == null) "Another wonder" else it.title + if (game.canChoose(it, player)) "" else " (${names[game.owner(it)!!]}'s)" },
+            enabled = { it == null || game.canChoose(it, player) },
+        ) { onChange(current.choosing(it, current.night)) }
+        val wonder = current.wonder
+        if (wonder == null) {
+            Text("Stages built", style = MaterialTheme.typography.labelLarge)
+            Chips((0..MAX_STAGES).toList(), { it == current.stages }, { "$it" }) { onChange(current.copy(stages = it)) }
+            Chips(listOf("Whole wonder built"), { current.finished }, { it }) { onChange(current.copy(finished = !current.finished)) }
+            NumberField("Points on the stages built", "Wonder points, ${names[player]}", current.values[Line.WONDER]) {
+                onChange(current.copy(values = current.values.with(Line.WONDER, it)))
+            }
+            return@Section
+        }
+        Text("Side", style = MaterialTheme.typography.labelLarge)
+        Chips(listOf(false, true), { it == current.night }, { if (it) "Night" else "Day" }) { onChange(current.choosing(wonder, it)) }
+        val stages = wonder.stages(current.night)
+        Text("Stages built", style = MaterialTheme.typography.labelLarge)
+        Chips(stages.indices.toList(), { it in current.built }, { "Stage ${it + 1}${stages[it].label}" }) { onChange(current.tapped(it)) }
+        stages.forEachIndexed { i, stage ->
+            if (stage.halves == null || i !in current.built) return@forEachIndexed
+            Text("Which half of stage ${i + 1}?", style = MaterialTheme.typography.labelLarge)
+            Chips(listOf(true, false), { it == current.halves[i] }, { if (it) stage.halves.first else stage.halves.second }) {
+                onChange(current.copy(halves = current.halves + (i to it)))
+            }
+        }
+        if (wonder == Wonder.ABU_SIMBEL) {
+            Text("Add the points of buried leaders on the score sheet, under Leaders.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** What building it scores, if that needs no choice. */
+private val Stage.label
+    get() = when {
+        halves != null -> ""
+        symbol -> " (science symbol)"
+        points > 0 -> " (${points(points)})"
+        else -> ""
+    }
 
 /** The most stages a wonder has. */
 private const val MAX_STAGES = 4
@@ -155,16 +205,28 @@ private fun ScienceEntry(
     name: String, symbols: Map<Symbol, Int>, aristotle: Boolean, points: Int, leaders: Boolean, onAristotle: (Boolean) -> Unit,
     onSymbols: (Map<Symbol, Int>) -> Unit,
 ) {
+    CountsHeader(name, points) {
+        if (leaders) Chips(listOf("Aristotle"), { aristotle }, { it }, accent = Accent.CYAN) { onAristotle(!aristotle) }
+    }
+    Counts(name, Symbol.entries, { it.title }, symbols, onSymbols)
+}
+
+/** Above a player's [Counts]. */
+@Composable
+private fun CountsHeader(name: String, points: Int, extra: @Composable RowScope.() -> Unit = {}) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-        if (leaders) Chips(listOf("Aristotle"), { aristotle }, { it }, accent = Accent.CYAN) { onAristotle(!aristotle) }
+        extra()
         Text(points(points), style = MaterialTheme.typography.titleSmall)
     }
+}
+
+/** How many of each of [options] a player has. */
+@Composable
+private fun <T> Counts(name: String, options: List<T>, title: (T) -> String, counts: Map<T, Int>, onChange: (Map<T, Int>) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Symbol.entries.forEach { symbol ->
-            NumberField(symbol.title, "${symbol.title}, $name", symbols[symbol], Modifier.weight(1f), digits = 2) {
-                onSymbols(symbols.with(symbol, it))
-            }
+        options.forEach { option ->
+            NumberField(title(option), "${title(option)}, $name", counts[option], Modifier.weight(1f), digits = 2) { onChange(counts.with(option, it)) }
         }
     }
 }
