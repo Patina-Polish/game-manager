@@ -107,7 +107,7 @@ private fun SetupScreen(old: Game? = null, onCancel: () -> Unit = {}, onSave: (G
             Section("Other players, in turn order after you", accent = Accent.BLUE) {
                 Text("Drag the handles to change the order.", style = MaterialTheme.typography.bodySmall)
                 SeatRows(setup, current = { setup }) { setup = it }
-                if (setup.anyInAGuess) Text("Players who are in a guess can't be removed.", style = MaterialTheme.typography.bodySmall)
+                if (setup.anyInAGuess) Text("Players who are in a guess or a deduction can't be removed.", style = MaterialTheme.typography.bodySmall)
                 if (setup.canAdd) TextButton({ setup = setup.added() }) { Text("Add player") }
             }
             Section("Cards per player", accent = Accent.CYAN) {
@@ -309,7 +309,7 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
             }
             tabStates.SaveableStateProvider(tab) {
                 when (tab) {
-                    Tab.GRID -> GridScreen(game, knowledge)
+                    Tab.GRID -> GridScreen(game, knowledge, ::update)
                     Tab.SUGGEST -> SuggestScreen(knowledge) {
                         update(it)
                         tabStates.removeState(Tab.SUGGEST)
@@ -327,11 +327,11 @@ private fun GameScreen(game: Game, onChange: (Game?) -> Unit) {
 }
 
 @Composable
-private fun GridScreen(game: Game, knowledge: Knowledge) {
+private fun GridScreen(game: Game, knowledge: Knowledge, onChange: (Game) -> Unit) {
     val colors = MaterialTheme.colorScheme
     // A player, or SOLUTION, and the card to explain.
     var asked by rememberSaveable { mutableStateOf<Pair<Int, String>?>(null) }
-    asked?.let { (place, card) -> Why(knowledge, place, card) { asked = null } }
+    asked?.let { (place, card) -> Why(knowledge, place, card, onChange) { asked = null } }
     Column {
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
             Spacer(Modifier.weight(2.2f))
@@ -381,7 +381,7 @@ private fun GridScreen(game: Game, knowledge: Knowledge) {
         val anyDoubt = game.cardSet.categories.any { (_, cards) -> cards.any { card -> game.players.indices.any { knowledge.mark(it, card).doubtful } } }
         Text(
             (if (anyDoubt) "? in doubt, rests on a guess to check\n" else "") +
-                "○ has it   ✗ doesn't   · unknown   dashed % = chance they have it\n★ column = chance it's the solution\n★ green row = solution   crossed-out name = not the solution\nTap any mark or card to see why.",
+                "○ has it   ✗ doesn't   · unknown   dashed % = chance they have it\n★ column = chance it's the solution\n★ green row = solution   crossed-out name = not the solution\nTap any mark or card to see why, or to add what you know.",
             Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium,
         )
     }
@@ -449,10 +449,13 @@ private fun Cell(player: String, card: String, mark: Mark, onSolution: Color?, m
     }
 }
 
-/** Explains a mark. [place]: a player, or [SOLUTION] for the card itself. */
+/** Explains a mark, and lets me settle it myself while it is open. [place]: a player, or [SOLUTION] for the card itself. */
 @Composable
-private fun Why(knowledge: Knowledge, place: Int, card: String, onDismiss: () -> Unit) {
+private fun Why(knowledge: Knowledge, place: Int, card: String, onChange: (Game) -> Unit, onDismiss: () -> Unit) {
+    val game = knowledge.game
+    val mine = game.deductions.find { it.place == place && it.card == card }
     val explanation = if (place == SOLUTION) knowledge.explainSolution(card) else knowledge.explain(place, card)
+    val others = explanation.deductions.filter { it != mine }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(explanation.verdict) },
@@ -460,11 +463,24 @@ private fun Why(knowledge: Knowledge, place: Int, card: String, onDismiss: () ->
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
                 if (explanation.doubtful) Text("In doubt: it rests on a guess to check.", color = MaterialTheme.colorScheme.error)
                 Text(explanation.reason)
-                if (explanation.entries.isNotEmpty() || explanation.hand) {
+                if (explanation.entries.isNotEmpty() || explanation.hand || others.isNotEmpty()) {
                     HorizontalDivider()
                     Text("Based on", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                     if (explanation.hand) Text("Your own cards")
+                    others.forEach { Text("Your deduction: ${game.describe(it)}") }
                     explanation.entries.forEach { Text(knowledge.evidence(it)) }
+                }
+                if (mine != null) OutlinedButton({ onDismiss(); onChange(game.forget(mine)) }) { Text("Remove your deduction") }
+                else if (knowledge.canDeduce(place, card)) {
+                    HorizontalDivider()
+                    Text("Do you know for certain?", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val answers = if (place == SOLUTION) listOf("Is the solution" to true, "Isn't the solution" to false)
+                        else listOf("Has it" to true, "Doesn't have it" to false)
+                        answers.forEach { (answer, holds) ->
+                            OutlinedButton({ onDismiss(); onChange(game.deduce(Deduction(place, card, holds))) }) { Text(answer) }
+                        }
+                    }
                 }
             }
         },
@@ -628,6 +644,17 @@ private fun HistoryScreen(game: Game, knowledge: Knowledge, onChange: (Game) -> 
     }
 
     LazyColumn(state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (game.deductions.isNotEmpty()) item {
+            Section("Your deductions", accent = Accent.PINK) {
+                game.deductions.forEach { d ->
+                    val text = game.describe(d)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(text, Modifier.weight(1f))
+                        IconButton({ onChange(game.forget(d)) }) { Icon(painterResource(R.drawable.ic_delete), "Remove deduction: $text") }
+                    }
+                }
+            }
+        }
         item {
             Text(
                 if (game.suggestions.isEmpty()) "No suggestions yet." else "Tap a suggestion to change it.",

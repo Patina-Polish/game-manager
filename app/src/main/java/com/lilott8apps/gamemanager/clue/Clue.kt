@@ -35,6 +35,11 @@ data class Suggestion(val suggester: Int, val cards: List<String>, val disprover
     private companion object { const val serialVersionUID = 1L }
 }
 
+/** Something I worked out myself: whether the card is at [place], a player or [SOLUTION]. */
+data class Deduction(val place: Int, val card: String, val holds: Boolean) : Serializable {
+    private companion object { const val serialVersionUID = 1L }
+}
+
 /**
  * [players] are in seat (turn) order. [sizes] is how many cards each has; if null, [firstDealt] got the first card of an
  * even deal, or nobody remembers who did.
@@ -46,6 +51,7 @@ data class Game(
     val suggestions: List<Suggestion> = emptyList(),
     val firstDealt: Int? = null, // missing in older saves
     val sizes: List<Int>? = null, // missing in older saves
+    val deductions: List<Deduction> = emptyList(), // missing in older saves, see readResolve
 ) : Serializable {
     operator fun plus(s: Suggestion) = copy(suggestions = suggestions + s)
 
@@ -56,17 +62,27 @@ data class Game(
     fun with(number: Int, s: Suggestion) = copy(suggestions = suggestions.mapIndexed { i, old -> if (i + 1 == number) s else old })
     fun without(vararg numbers: Int) = copy(suggestions = suggestions.filterIndexed { i, _ -> i + 1 !in numbers })
 
-    /** Whether any suggestion involves the player, who then can't be removed. */
-    fun mentions(player: Int) = suggestions.any { it.suggester == player || it.disprover == player }
+    /** Adds my deduction, instead of any other about the same place and card. */
+    fun deduce(d: Deduction) = copy(deductions = deductions.filter { it.place != d.place || it.card != d.card } + d)
+    fun forget(d: Deduction) = copy(deductions = deductions - d)
 
-    /** Corrects the setup. [seats]: each new player's old index, or null if they are new. Suggestions follow their players. */
+    /** Whether any suggestion or deduction involves the player, who then can't be removed. */
+    fun mentions(player: Int) =
+        suggestions.any { it.suggester == player || it.disprover == player } || deductions.any { it.place == player }
+
+    /** Corrects the setup. [seats]: each new player's old index, or null if they are new. Suggestions and deductions follow their players. */
     fun reseat(players: List<String>, seats: List<Int?>, hand: Set<String>, firstDealt: Int?, sizes: List<Int>?): Game {
-        fun moved(old: Int) = seats.indexOf(old).also { require(it >= 0) { "Player $old is in a suggestion" } }
+        fun moved(old: Int) = seats.indexOf(old).also { require(it >= 0) { "Player $old is in a suggestion or deduction" } }
         return copy(
             players = players, hand = hand, firstDealt = firstDealt, sizes = sizes,
             suggestions = suggestions.map { it.copy(suggester = moved(it.suggester), disprover = it.disprover?.let(::moved)) },
+            deductions = deductions.map { if (it.place == SOLUTION) it else it.copy(place = moved(it.place)) },
         )
     }
+
+    /** Loading an older save leaves null where it had no deductions, whatever the type says. */
+    @Suppress("SENSELESS_COMPARISON", "unused")
+    private fun readResolve(): Any = if (deductions == null) copy(deductions = emptyList()) else this
 
     private companion object { const val serialVersionUID = 1L }
 }
@@ -98,10 +114,11 @@ data class Entry(val number: Int, val suggestion: Suggestion, val outcome: Outco
 
 /**
  * Why a mark says what it does. [entries]: the numbers of the suggestions it rests on. [hand]: whether it rests on my
- * hand. [doubtful]: as in [Mark].
+ * hand. [doubtful]: as in [Mark]. [deductions]: those of mine it rests on.
  */
 data class Explanation(
     val verdict: String, val reason: String, val entries: List<Int> = emptyList(), val hand: Boolean = false, val doubtful: Boolean = false,
+    val deductions: List<Deduction> = emptyList(),
 )
 
 /**
@@ -152,7 +169,7 @@ class Knowledge(val game: Game, private val unsaved: Int? = null) {
 
     private fun without(numbers: Collection<Int>) = Proof(game, numbered - numbers.toSet(), unsaved)
 
-    /** What follows without any suspect, or from my hand alone if no single one explains the contradiction. */
+    /** What follows without any suspect, or from my hand and deductions alone if no single one explains the contradiction. */
     private val certain: Proof by lazy { if (!conflict) all else without(suspects.ifEmpty { numbered.keys }) }
 
     fun mark(player: Int, card: String): Mark {
@@ -179,16 +196,17 @@ class Knowledge(val game: Game, private val unsaved: Int? = null) {
     private fun isRivalSolution(card: String) =
         all.ruledSolution(card) && game.cardSet.categories.first { card in it.second }.second.none(certain::isSolution)
 
-    /** Holders and solution cards worked out or no longer in doubt since [old], leaving out cards I was simply shown. */
+    /** Holders and solution cards worked out or no longer in doubt since [old], leaving out cards I was simply shown or deduced myself. */
     fun deducedSince(old: Knowledge): List<String> {
         if (conflict) return emptyList()
         val seen = game.suggestions.map { it.disprover to it.shown }.toSet()
+        val mine = game.deductions.filter { it.holds }.map { it.place to it.card }.toSet()
         return game.cardSet.cards.mapNotNull { card ->
             val status = status(card)
             when {
                 status == old.status(card) -> null
-                status is CardStatus.Solution -> solutionIs(card)
-                status is CardStatus.Held && (status.by to card) !in seen -> game.has(status.by, card)
+                status is CardStatus.Solution && (SOLUTION to card) !in mine -> solutionIs(card)
+                status is CardStatus.Held && (status.by to card) !in seen + mine -> game.has(status.by, card)
                 else -> null
             }
         }
@@ -214,6 +232,11 @@ class Knowledge(val game: Game, private val unsaved: Int? = null) {
     /** The chance (0..1) that these cards are the whole solution, counted exactly, or null if no deal fits. */
     fun accusationChance(cards: List<String>): Double? = all.solutionChance(cards)
 
+    /** Whether it is still open if the card is at [place], a player or [SOLUTION], so that I may add a [Deduction]. */
+    fun canDeduce(place: Int, card: String): Boolean =
+        if (place == SOLUTION) (status(card) as? CardStatus.Open)?.let { it.chance != 0.0 } == true
+        else known(place, card).holds == null
+
     /** Why [mark] says what it does, or what is known if it can't say. */
     fun explain(player: Int, card: String): Explanation {
         val mark = known(player, card)
@@ -230,7 +253,7 @@ class Knowledge(val game: Game, private val unsaved: Int? = null) {
         is CardStatus.Solution -> explanation(solutionIs(card), proof(status.doubtful).solutionReason(card), status.doubtful)
         is CardStatus.Held -> explain(status.by, card).let { it.copy(verdict = solutionIsNot(card), reason = "${it.verdict}. ${it.reason}") }
         is CardStatus.Open ->
-            if (status.chance == 0.0) Explanation(solutionIsNot(card), COUNTED)
+            if (status.chance == 0.0) explanation(solutionIsNot(card), certain.ruledOutReason(card), doubtful = false)
             else Explanation(solutionMayBe(card), openReason(status.chance))
     }
 
@@ -240,7 +263,8 @@ class Knowledge(val game: Game, private val unsaved: Int? = null) {
     /** Without a [reason], it was found by counting. */
     private fun explanation(verdict: String, reason: Reason?, doubtful: Boolean): Explanation {
         val why = reason?.why.orEmpty()
-        return Explanation(verdict, reason?.text ?: COUNTED, (why - HAND).sorted(), HAND in why, doubtful)
+        val deductions = game.deductions.filterIndexed { i, _ -> deduction(i) in why }
+        return Explanation(verdict, reason?.text ?: COUNTED, why.filter { it > HAND }.sorted(), HAND in why, doubtful, deductions)
     }
 
     /** Random deals that fit, as in [Deals.sample], or null if none do. */

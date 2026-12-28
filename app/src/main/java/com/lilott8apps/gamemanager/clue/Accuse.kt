@@ -54,5 +54,6 @@ fun Game.seenBy(player: Int, deal: Deal, random: Random): Game {
         },
         firstDealt = firstDealt?.let(::seat),
         sizes = sizes?.turned(),
+        deductions = emptyList(), // they don't know mine
     )
 }

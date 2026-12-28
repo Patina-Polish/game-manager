@@ -261,4 +261,26 @@ class TrackerUiTest {
         rule.onNodeWithText("You hold all three cards, so nobody could disprove it.").assertExists()
         rule.onNodeWithText("Save").assertIsNotEnabled()
     }
+
+    @Test
+    fun ownDeductionsAreMarkedAndRemoved() {
+        var game by mutableStateOf<Game?>(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope")))
+        rule.setContent { TrackerApp(game) { game = it } }
+        rule.onNodeWithContentDescription("Ann, Dagger: unknown").performClick()
+        rule.onNodeWithText("Has it").performClick()
+        rule.runOnIdle { assertEquals(listOf(Deduction(1, "Dagger", true)), game!!.deductions) }
+        rule.onNodeWithContentDescription("Ann, Dagger: certain, holds it").performClick()
+        rule.onNodeWithText("You marked this yourself.").assertExists()
+        rule.onNodeWithText("Has it").assertDoesNotExist()
+        rule.onNodeWithText("Remove your deduction").performClick()
+        rule.onNodeWithContentDescription("Ann, Dagger: unknown").assertExists()
+
+        rule.onNodeWithText("Miss Scarlett").performClick()
+        rule.onNodeWithText("Isn't the solution").performClick()
+        rule.onNodeWithText("History").performClick()
+        rule.onNodeWithText("Miss Scarlett isn't the solution").assertExists()
+        rule.onNodeWithContentDescription("Remove deduction: Miss Scarlett isn't the solution").performClick()
+        rule.onNodeWithText("Your deductions").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(emptyList<Deduction>(), game!!.deductions) }
+    }
 }

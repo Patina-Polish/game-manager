@@ -22,6 +22,15 @@ fun solutionMayBe(card: String) = "$card may be the solution"
 /** The reason for anything the rules can't explain. */
 const val COUNTED = "No other way of dealing the cards fits all the entries together."
 
+/** The reason for my own deductions. */
+const val MARKED = "You marked this yourself."
+
+fun Game.describe(d: Deduction) = when {
+    d.place == SOLUTION -> if (d.holds) solutionIs(d.card) else solutionIsNot(d.card)
+    d.holds -> has(d.place, d.card)
+    else -> lacks(d.place, d.card)
+}
+
 /** What is known about something still open: its [chance], and the numbers of the disproofs [pointing] at it. */
 fun openReason(chance: Double?, pointing: List<Int> = emptyList()): String = listOfNotNull(
     if (chance == null) "The entries contradict each other, so there are no chances to show." else "That's true in ${share(chance)} of the deals that fit.",
@@ -33,8 +42,10 @@ private fun numbers(entries: List<Int>) = either(entries.map { "#$it" })
 
 /** The contradiction and where to look for the mistake, or null if there is none. */
 fun Knowledge.advice(): String? = contradiction?.let {
-    val where = if (suspects.isEmpty()) "No single suggestion explains this. Check several, and your hand (Edit setup in the menu)."
-    else "Check ${numbers(suspects)} in History."
+    val deduced = game.deductions.isNotEmpty()
+    val where = if (suspects.isEmpty()) {
+        "No single suggestion explains this. Check several, ${if (deduced) "your deductions (in History) " else ""}and your hand (Edit setup in the menu)."
+    } else "Check ${either(suspects.map { "#$it" } + listOfNotNull("your deductions".takeIf { deduced }))} in History."
     "$it\n$where"
 }
 

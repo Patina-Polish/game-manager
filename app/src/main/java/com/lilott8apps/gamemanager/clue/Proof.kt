@@ -5,11 +5,14 @@ import kotlin.random.Random
 /** Stands for my hand among the numbers of the suggestions something rests on. */
 const val HAND = 0
 
-/** Why something is so. [why]: the numbers of the suggestions it follows from, counting from 1, and [HAND]. */
+/** Stands for one of [Game.deductions] there, by index: a negative number. */
+fun deduction(index: Int) = -1 - index
+
+/** Why something is so. [why]: the numbers of the suggestions it follows from, counting from 1, [HAND] and any [deduction]. */
 class Reason(val text: String, val why: Set<Int>)
 
 /**
- * Everything that follows from my hand and some of a game's suggestions, taking them all as right. Weighing what to
+ * Everything that follows from my hand, my deductions and some of a game's suggestions, taking them all as right. Weighing what to
  * believe when they contradict each other is up to [Knowledge].
  *
  * Simple rules come first, because they can say why. Counting the deals that remain then finds whatever they miss.
@@ -22,6 +25,10 @@ class Proof(private val game: Game, private val used: Map<Int, Suggestion>, priv
     private val categories = game.cardSet.categories
     private val facts = mutableMapOf<Pair<Int, String>, Fact>()
     private val solutions = mutableMapOf<List<String>, Solved>()
+
+    /** The cards I deduced aren't the solution, and which deduction says so. */
+    private val ruledOut =
+        game.deductions.withIndex().filter { (_, d) -> d.place == SOLUTION && !d.holds }.associate { (i, d) -> d.card to deduction(i) }
 
     /** The first reason the rules found why the entries cannot all be right. */
     private var clash: String? = null
@@ -44,7 +51,7 @@ class Proof(private val game: Game, private val used: Map<Int, Suggestion>, priv
     /** Where the rules allow a card to be. */
     private fun places(card: String, category: List<String>): List<Int> =
         ruledHolder(card)?.let(::listOf)
-            ?: (players.filter { rule(it, card) == null } + listOf(SOLUTION).filter { (solutions[category]?.card ?: card) == card })
+            ?: (players.filter { rule(it, card) == null } + listOf(SOLUTION).filter { card !in ruledOut && (solutions[category]?.card ?: card) == card })
 
     /** Why the entries cannot all be right, citing them as #1, #2... where possible, or null. */
     val contradiction: String? by lazy {
@@ -79,6 +86,9 @@ class Proof(private val game: Game, private val used: Map<Int, Suggestion>, priv
     /** Why the card is the solution, or null if only counting shows it. */
     fun solutionReason(card: String): Reason? = solutions.values.find { it.card == card }?.let { Reason(it.reason, it.why) }
 
+    /** Why the card can't be the solution, if I said so. */
+    fun ruledOutReason(card: String): Reason? = ruledOut[card]?.let { Reason(MARKED, setOf(it)) }
+
     /** What the rules alone say. They still do when the entries contradict each other, and no deal is left to count. */
     fun rule(player: Int, card: String): Boolean? = facts[player to card]?.value
 
@@ -89,6 +99,15 @@ class Proof(private val game: Game, private val used: Map<Int, Suggestion>, priv
 
     init {
         game.cardSet.cards.forEach { learn(ME, it, it in game.hand, setOf(HAND)) { if (it in game.hand) "It's in your hand." else "It isn't in your hand." } }
+        game.deductions.forEachIndexed { i, (place, card, holds) ->
+            val why = setOf(deduction(i))
+            if (place != SOLUTION) learn(place, card, holds, why) { MARKED }
+            else if (holds) {
+                val category = categories.first { card in it.second }.second
+                val other = solutions.getOrPut(category) { Solved(card, why, MARKED) }
+                if (other.card != card) contradict("$card and ${other.card} can't both be the solution (${cite(why + other.why)}).")
+            }
+        }
         for ((number, s) in used) {
             for (p in s.passers(players.count())) s.cards.forEach { learn(p, it, false, setOf(number)) { "${game.name(p)} passed on ${called(number)}." } }
             if (s.disprover != null && s.shown != null) {
@@ -129,9 +148,9 @@ class Proof(private val game: Game, private val used: Map<Int, Suggestion>, priv
     }
 
     private fun solve(title: String, category: List<String>) {
-        val held = category.filter { ruledHolder(it) != null }
+        val held = category.filter { ruledHolder(it) != null || it in ruledOut } // even if not known by whom
         val unholdable = category.filter { card -> players.all { rule(it, card) == false } }
-        val heldWhy = held.flatMap { why(ruledHolder(it)!!, it) }.toSet()
+        val heldWhy = held.flatMap { card -> ruledHolder(card)?.let { why(it, card) } ?: setOf(ruledOut.getValue(card)) }.toSet()
         fun nobodyWhy(card: String) = players.flatMap { why(it, card) }.toSet()
 
         if (held.size == category.size) {
@@ -142,6 +161,17 @@ class Proof(private val game: Game, private val used: Map<Int, Suggestion>, priv
             contradict("Nobody can have ${either(reasons)}, but only one of them can be the solution.")
         }
 
+        unholdable.firstOrNull { it in ruledOut }?.let {
+            contradict("Nobody can have $it (${cite(nobodyWhy(it))}), but it isn't the solution (${cite(setOf(ruledOut.getValue(it)))}).")
+        }
+
+        /** The card isn't the solution, so it was dealt to someone. */
+        fun deal(card: String, why: Set<Int>) {
+            val (able, unable) = players.partition { rule(it, card) != false }
+            able.singleOrNull()?.let { p -> learn(p, card, true, why + unable.flatMap { why(it, card) }) { "It isn't the solution, and nobody else can have it." } }
+        }
+        category.forEach { card -> ruledOut[card]?.let { deal(card, setOf(it)) } }
+
         val solved = solutions[category]
             ?: unholdable.firstOrNull()?.let { Solved(it, nobodyWhy(it), "Nobody can have it.") }
             ?: (category - held.toSet()).singleOrNull()?.let { Solved(it, heldWhy, "All the other ${title.lowercase()} are in someone's hand.") }
@@ -149,11 +179,7 @@ class Proof(private val game: Game, private val used: Map<Int, Suggestion>, priv
         solutions[category] = solved
         val (found, foundWhy) = solved
         players.forEach { learn(it, found, false, foundWhy) { "It's the solution." } }
-        // Every other card in the category was dealt to someone.
-        for (card in category - found) {
-            val (able, unable) = players.partition { rule(it, card) != false }
-            able.singleOrNull()?.let { p -> learn(p, card, true, foundWhy + unable.flatMap { why(it, card) }) { "It isn't the solution, and nobody else can have it." } }
-        }
+        (category - found).forEach { deal(it, foundWhy) }
     }
 
     private fun why(player: Int, card: String) = facts[player to card]?.why.orEmpty()
@@ -161,7 +187,10 @@ class Proof(private val game: Game, private val used: Map<Int, Suggestion>, priv
     private fun called(number: Int) = if (number == unsaved) "this guess" else "#$number"
 
     private fun cite(why: Set<Int>) =
-        ((why - HAND).sorted().map(::called) + listOfNotNull("your hand".takeIf { HAND in why })).joinToString()
+        (why.filter { it > HAND }.sorted().map(::called) + listOfNotNull(
+            "your hand".takeIf { HAND in why },
+            when (why.count { it < HAND }) { 0 -> null; 1 -> "your deduction"; else -> "your deductions" },
+        )).joinToString()
 
     private fun contradict(text: String) {
         if (clash == null) clash = text

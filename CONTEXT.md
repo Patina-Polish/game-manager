@@ -7,9 +7,10 @@ The words this project uses for what a game's entries tell us.
 - **Solution**: a card nobody holds. There is one per category.
 - **Holder**: the one player who has a card. Every card is either the solution, held, or **open** (we can't tell yet), never two at once.
 - **Contradiction**: the entries cannot all be right.
-- **Proof**: what follows from my hand and some of the suggestions, taking them all as right. During a contradiction, one proof with every suggestion and one without the suspects together show what is in doubt.
+- **Deduction**: something I worked out myself and marked on the grid: a card is or isn't with a player, or is or isn't the solution. Trusted like my hand, so never a suspect.
+- **Proof**: what follows from my hand, my deductions and some of the suggestions, taking them all as right. During a contradiction, one proof with every suggestion and one without the suspects together show what is in doubt.
 - **Suspect suggestion**: one that, if wrong, would explain the contradiction on its own. Not to be confused with the Suspects category.
-- **In doubt**: a fact that can't be worked out without the suspect suggestions. If no single suggestion explains the contradiction, every fact beyond my own hand is in doubt. Drawn with a "?" and no color.
+- **In doubt**: a fact that can't be worked out without the suspect suggestions. If no single suggestion explains the contradiction, every fact beyond my own hand and deductions is in doubt. Drawn with a "?" and no color.
 - **Deal**: one way the unseen cards could lie. All cards but the solution are dealt out, so with 4 or 5 players the one **dealt first**, and those after them, have one more. Setup can give each player's exact number of cards instead, adding up to 18.
 - **Chance** (the grid's percentages): the share of all deals that fit the entries in which a player has a card. Shown only where a disproof points at the card. The ★ column is the same share for the card being the solution, shown for every open card. It has nothing to do with being in doubt.
 - **Recommendation**: a guess I could make, ranked by its **gain**: the share of what is unknown about the solution that the answer should clear up on average. **Advice** is the ranked recommendations, or why there are none: I know the solution, or there is a contradiction.
