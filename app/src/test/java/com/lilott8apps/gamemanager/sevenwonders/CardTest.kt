@@ -10,10 +10,10 @@ class CardTest {
 
     @Test fun copiesFillEveryHand() {
         for (players in 3..7) {
-            val copies = Card.entries.filter { it.kind != Kind.GUILD }.sumOf { it.copies(players) }
+            val copies = Card.entries.filter { !it.kind.unique }.sumOf { it.copies(players) }
             assertEquals(3 * 7 * players, copies + players + 2) // and the guilds
         }
-        assertEquals(10, Card.entries.count { it.kind == Kind.GUILD })
+        assertEquals(10, Card.entries.count { it.kind == Kind.GUILD && it.needs.isEmpty() && !it.promo })
     }
 
     @Test fun onlyTheChosenPathCounts() {

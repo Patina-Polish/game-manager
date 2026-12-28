@@ -97,6 +97,31 @@ class ScoringTest {
     }
 
     @Test
+    fun picksLeadersAndBlackCards() {
+        open("7 Wonders")
+        listOf("Leaders", "Cities").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        tap("Pick cards")
+
+        listOf("Abu Simbel", "Night", "Stage 1 (buried leader)").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        enter("Cost of the leader buried at stage 1, Player 1", "5")
+        listOf("Capitol", "Darius").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        enter("Other black cards, Player 1", "2")
+        rule.onNodeWithText("Darius: 3 points, counting your black cards").assertExists()
+        tap("Next: Player 2's cards")
+        rule.onNodeWithText("Capitol (Player 1's)").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("Alexander").performScrollTo().performClick()
+        tap("Next: Player 3's cards")
+        tap("Done with Player 3")
+
+        enter("1 point, Player 2", "2")
+        rule.onNodeWithContentDescription("Black cards, Player 1").assertDoesNotExist()
+        rule.onNodeWithText("Aristotle").assertDoesNotExist()
+        tap("Results")
+        rule.onNodeWithText("Wonder 10 · Leaders 3 · Black cards 8").assertExists()
+        rule.onNodeWithText("Military 2 · Leaders 2").assertExists()
+    }
+
+    @Test
     fun scoresDuelByPointsAndBySupremacy() {
         open("7 Wonders Duel")
         rule.onNodeWithText("Agora").performClick()

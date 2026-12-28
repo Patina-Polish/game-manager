@@ -55,14 +55,26 @@ data class Player(
     val built: Set<Int> = emptySet(),
     /** For stages with halves, whether the first was built. */
     val halves: Map<Int, Boolean> = emptyMap(),
+    /** What the leader buried at each stage cost. */
+    val buried: Map<Int, Int> = emptyMap(),
     val stages: Int = 0,
     val finished: Boolean = false,
     val tokens: Map<Token, Int> = emptyMap(),
+    /** How many black cards and leaders they have that aren't listed. */
+    val others: Map<Kind, Int> = emptyMap(),
 ) : Serializable {
+    val coins get() = values[Line.COINS] ?: 0
+    fun count(token: Token) = tokens[token] ?: 0
+    val victories get() = (Token.entries - Token.DEFEAT).sumOf(::count)
+    fun count(kind: Kind) = cards.count { it.kind == kind } + (others[kind] ?: 0)
+
+    /** How many complete sets of [kinds] they have. */
+    fun sets(vararg kinds: Kind) = kinds.minOf(::count)
+
     /** The stages built that score. */
     private val scoring
         get() = wonder?.stages(night).orEmpty().filterIndexed { i, stage -> i in built && (stage.halves == null || halves[i] == true) }
-    val wonderPoints get() = if (wonder == null) values[Line.WONDER] ?: 0 else scoring.sumOf { it.points }
+    val wonderPoints get() = if (wonder == null) values[Line.WONDER] ?: 0 else scoring.sumOf { it.points } + 2 * buried.filterKeys { it in built }.values.sum()
     val wonderSymbols get() = scoring.count { it.symbol }
     val stagesBuilt get() = if (wonder == null) stages else built.size
     val wholeWonder get() = if (wonder == null) finished else built.size == wonder.stages(night).size
@@ -70,7 +82,7 @@ data class Player(
 
     /** With this wonder and side. Nothing is built on it yet, unless it is the same one. */
     fun choosing(wonder: Wonder?, night: Boolean) =
-        if (wonder == this.wonder && night == this.night) this else copy(wonder = wonder, night = night, built = emptySet(), halves = emptyMap())
+        if (wonder == this.wonder && night == this.night) this else copy(wonder = wonder, night = night, built = emptySet(), halves = emptyMap(), buried = emptyMap())
 
     /** Builds up to [stage], or takes it back if it was the last. */
     fun tapped(stage: Int) = copy(
@@ -94,7 +106,7 @@ data class Game(
     val labels get() = players.mapIndexed { i, it -> label(it.name, i) }
     val lines
         get() = Line.entries.filter {
-            if (it.extra) byCards && expansions.isNotEmpty() else it.expansion == null || it.expansion in expansions
+            if (it.extra) byCards && (Expansion.ARMADA in expansions || Expansion.EDIFICE in expansions) else it.expansion == null || it.expansion in expansions
         }
 
     /** The [lines] to type. */
@@ -114,8 +126,8 @@ data class Game(
 
     /** A player with cards, a wonder or with scores on the sheet stays. */
     fun canRemove(index: Int): Boolean {
-        val player = players[index]
-        return players.size > MIN_PLAYERS && player.cards.isEmpty() && player.wonder == null && player.stages == 0 && player.tokens.isEmpty() &&
+        val player = inPlay[index]
+        return players.size > MIN_PLAYERS && player.cards.isEmpty() && player.wonder == null && player.stages == 0 && player.tokens.isEmpty() && player.others.isEmpty() &&
             player.symbols.isEmpty() && player.extraSymbols.isEmpty() && player.values.keys.none { it in lines }
     }
 
@@ -126,8 +138,21 @@ data class Game(
     fun owner(wonder: Wonder) = players.indices.firstOrNull { players[it].wonder == wonder }
     fun canChoose(wonder: Wonder, player: Int) = owner(wonder).let { it == null || it == player }
 
+    /** The kinds of cards in play. */
+    val kinds get() = Kind.entries.filter { it.expansion == null || it.expansion in expansions }
+
     /** The [kind] cards in play, and any picked before a player left. */
-    fun cards(kind: Kind) = Card.entries.filter { it.kind == kind && (it.copies(players.size) > 0 || holders(it).isNotEmpty()) }
+    fun cards(kind: Kind) = Card.entries.filter {
+        it.kind == kind && expansions.containsAll(it.needs) && (it.copies(players.size) > 0 || holders(it).isNotEmpty())
+    }
+
+    /** The players without cards of expansions that aren't ticked, which are kept but don't count. */
+    private val inPlay
+        get() = players.map { player ->
+            player.copy(cards = player.cards.filter { expansions.containsAll(it.needs) }.toSet(), others = player.others.filterKeys { it in kinds })
+        }
+
+    private fun neighbors(player: Int) = inPlay.let { all -> listOf(-1, 1).map { all[(player + it).mod(all.size)] } }
 
     /** Who has [card]. */
     fun holders(card: Card) = players.indices.filter { card in players[it].cards }
@@ -142,17 +167,17 @@ data class Game(
 
     /** What [player] has from [card]. */
     fun points(player: Int, card: Card): Int {
-        val own = listOf(players[player])
-        val neighbors = listOf(-1, 1).map { players[(player + it).mod(players.size)] }
+        val own = inPlay[player]
+        val neighbors = neighbors(player)
+        card.rule?.let { return it.points(own, neighbors) }
         val cities = when (card.where) {
-            Where.OWN -> own
+            Where.OWN -> listOf(own)
             Where.NEIGHBORS -> neighbors
-            Where.ALL -> own + neighbors
+            Where.ALL -> neighbors + own
         }
         return card.points * when {
-            card == Card.DECORATORS_GUILD -> if (players[player].wholeWonder) 1 else 0
             card.countsStages -> cities.sumOf { it.stagesBuilt }
-            card.counts.isNotEmpty() -> cities.sumOf { city -> city.cards.count { it.kind in card.counts } }
+            card.counts.isNotEmpty() -> cities.sumOf { city -> card.counts.sumOf(city::count) }
             else -> 1
         }
     }
@@ -161,22 +186,29 @@ data class Game(
     fun picked(player: Int, line: Line) = when (line) {
         Line.MILITARY -> players[player].military
         Line.WONDER -> players[player].wonderPoints
-        else -> players[player].cards.filter { it.kind.line == line }.sumOf { points(player, it) }
+        else -> inPlay[player].cards.filter { it.kind.line == line }.sumOf { points(player, it) }
     }
 
     /** All the points [player] has from cards and the wonder, with science. */
-    fun picked(player: Int) = (Line.entries - Line.MILITARY).sumOf { picked(player, it) } + science(players[player])
+    fun picked(player: Int) = (Line.entries - Line.MILITARY).sumOf { picked(player, it) } + science(player)
 
-    fun science(player: Player): Int {
+    fun science(index: Int): Int {
+        val player = inPlay[index]
         fun count(symbol: Symbol) = if (!byCards) player.symbols[symbol] ?: 0 else {
             (player.extraSymbols[symbol] ?: 0) + player.cards.count { it.symbol == symbol } + if (symbol == Symbol.ANY) player.wonderSymbols else 0
         }
-        val perSet = if (player.aristotle && Expansion.LEADERS in expansions) 10 else 7
-        return science(count(Symbol.TABLET), count(Symbol.COMPASS), count(Symbol.GEAR), count(Symbol.ANY), perSet)
+        val aristotle = if (byCards) Card.ARISTOTLE in player.cards else player.aristotle && Expansion.LEADERS in expansions
+        val cards = if (byCards) player.cards else emptySet()
+        return science(
+            count(Symbol.TABLET), count(Symbol.COMPASS), count(Symbol.GEAR), count(Symbol.ANY), perSet = if (aristotle) 10 else 7,
+            copies = listOf(Card.PIGEONHOLE, Card.BAND_OF_SPIES, Card.TORTURE_CHAMBER).count { it in cards },
+            copyable = neighbors(index).flatMap { it.cards }.filter { it.kind == Kind.SCIENCE }.mapNotNull { it.symbol }.toSet(),
+            swap = Card.AGANICE in cards, most = if (Card.ENHEDUANIA in cards) 1 else 0,
+        )
     }
 
     fun scores() = players.mapIndexed { i, player ->
-        val parts = lines.map { it.title to if (byCards && it.pickable) picked(i, it) else it.points(player.values[it] ?: 0) } + ("Science" to science(player))
+        val parts = lines.map { it.title to if (byCards && it.pickable) picked(i, it) else it.points(player.values[it] ?: 0) } + ("Science" to science(i))
         Score(labels[i], parts, tiebreak = player.values[Line.COINS] ?: 0)
     }
 
@@ -186,11 +218,22 @@ data class Game(
 
 private const val MIN_PLAYERS = 3
 
-/** The squares of the counts, plus [perSet] for each set of three, with [any] symbols where they score most. */
-fun science(tablets: Int, compasses: Int, gears: Int, any: Int = 0, perSet: Int = 7): Int =
-    (0..any).maxOf { t ->
-        (0..any - t).maxOf { c ->
-            val counts = listOf(tablets + t, compasses + c, gears + any - t - c)
-            counts.sumOf { it * it } + perSet * counts.min()
-        }
-    }
+/**
+ * The squares of the counts, plus [perSet] for each set of three, with these symbols where they score most:
+ * [any]: of the player's choice. [copies]: each one of the [copyable] symbols. [swap]: one symbol may become another.
+ * [most]: each one more of a symbol there is the most of, added last.
+ */
+fun science(
+    tablets: Int, compasses: Int, gears: Int, any: Int = 0, perSet: Int = 7,
+    copies: Int = 0, copyable: Set<Symbol> = emptySet(), swap: Boolean = false, most: Int = 0,
+): Int {
+    val all = 0..2 // tablet, compass, gear
+    fun List<Int>.plus(symbol: Int, count: Int = 1) = mapIndexed { i, it -> if (i == symbol) it + count else it }
+
+    /** Every way the counts could end up. */
+    var ways = (0..any).flatMap { t -> (0..any - t).map { c -> listOf(tablets + t, compasses + c, gears + any - t - c) } }.toSet()
+    if (copyable.isNotEmpty()) repeat(copies) { ways = ways.flatMap { way -> copyable.map { way.plus(it.ordinal) } }.toSet() }
+    if (swap) ways = ways + ways.flatMap { way -> all.filter { way[it] > 0 }.flatMap { from -> all.map { way.plus(from, -1).plus(it) } } }
+    repeat(most) { ways = ways.flatMap { way -> all.filter { way[it] == way.max() }.map { way.plus(it) } }.toSet() }
+    return ways.maxOf { way -> way.sumOf { it * it } + perSet * way.min() }
+}

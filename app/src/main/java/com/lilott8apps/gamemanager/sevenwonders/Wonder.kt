@@ -2,9 +2,9 @@ package com.lilott8apps.gamemanager.sevenwonders
 
 /**
  * What building a stage scores. [symbol]: also a science symbol of its owner's choice. [halves]: what to call its two halves,
- * if only one can be built. Only the first half scores.
+ * if only one can be built. Only the first half scores. [buries]: a leader, for double their cost.
  */
-class Stage(val points: Int = 0, val symbol: Boolean = false, val halves: Pair<String, String>? = null)
+class Stage(val points: Int = 0, val symbol: Boolean = false, val halves: Pair<String, String>? = null, val buries: Boolean = false)
 
 /** A wonder of the second edition, and its sides. */
 enum class Wonder(
@@ -24,8 +24,7 @@ enum class Wonder(
     RHODOS("Rhódos", points(3, 0, 7), points(3, 4)),
     BYZANTIUM("Byzantium", points(3, 4, 7), points(4, 6), Expansion.CITIES),
     PETRA("Petra", points(3, 7, 7), points(3, 14), Expansion.CITIES),
-    /** Its buried leaders are not counted yet. */
-    ABU_SIMBEL("Abu Simbel", points(3, 5, 0), points(0, 0), Expansion.LEADERS),
+    ABU_SIMBEL("Abu Simbel", listOf(Stage(3), Stage(5), Stage(buries = true)), List(2) { Stage(buries = true) }, Expansion.LEADERS),
     ROMA("Roma", points(4, 6), points(0, 3, 3), Expansion.LEADERS),
     SIRACUSA("Siracusa", points(0, 3, 0), points(0, 0, 0), Expansion.ARMADA, anyOrder = true),
     CARTHAGE(

@@ -75,14 +75,14 @@ fun SevenWondersApp() {
         }
         Section("Science (green)", accent = Accent.CYAN) {
             Text(
-                (if (game.byCards) "Enter only symbols you couldn't pick, such as a leader's." else "Enter how many of each symbol.") +
+                (if (game.byCards) "Enter only symbols you couldn't pick, such as an island's." else "Enter how many of each symbol.") +
                     " \"Any\" is for symbols you choose, and goes where it scores most.",
                 style = MaterialTheme.typography.bodySmall,
             )
             game.players.forEachIndexed { i, player ->
                 ScienceEntry(
-                    names[i], if (game.byCards) player.extraSymbols else player.symbols, player.aristotle, game.science(player),
-                    Expansion.LEADERS in game.expansions, { on -> player(i) { it.copy(aristotle = on) } },
+                    names[i], if (game.byCards) player.extraSymbols else player.symbols, player.aristotle, game.science(i),
+                    !game.byCards && Expansion.LEADERS in game.expansions, { on -> player(i) { it.copy(aristotle = on) } },
                 ) { symbols -> player(i) { if (game.byCards) it.copy(extraSymbols = symbols) else it.copy(symbols = symbols) } }
             }
         }
@@ -97,19 +97,29 @@ private fun PickCards(game: Game, player: Int, action: String, onChange: (Game) 
     fun change(new: Player) = onChange(game.copy(players = game.players.changed(player) { new }))
     PickScreen(names, player, game.picked(player), action, onDone) {
         Text(
-            "Cards are from the second edition's base game." + if (game.expansions.isEmpty()) "" else " The score sheet has a line for expansion cards.",
+            "Cards are from the second edition." + if (Line.EXTRA in game.lines) " Armada and Edifice cards go on the score sheet." else "",
             style = MaterialTheme.typography.bodyMedium,
         )
         WonderSection(game, player, ::change)
-        Kind.entries.forEach { kind ->
+        game.kinds.forEach { kind ->
             Section(kind.title, accent = kind.accent) {
                 Chips(
                     game.cards(kind), { it in current.cards },
-                    { card -> card.title + if (game.canTap(card, player)) "" else game.holders(card).joinToString(prefix = " (", postfix = ")") { "${names[it]}'s" } },
+                    { card -> card.title + (if (card.promo) " (promo)" else "") + if (game.canTap(card, player)) "" else game.holders(card).joinToString(prefix = " (", postfix = ")") { "${names[it]}'s" } },
                     accent = kind.accent, enabled = { game.canTap(it, player) },
                 ) { onChange(game.tapped(it, player)) }
-                current.cards.filter { it.kind == kind }.forEach { card ->
+                current.cards.filter { it in game.cards(kind) }.forEach { card ->
                     note(card)?.let { Text("${card.title}: ${points(game.points(player, card))}, $it", style = MaterialTheme.typography.bodySmall) }
+                }
+                if (kind.expansion != null) {
+                    val others = if (kind == Kind.LEADER) "Other leaders" else "Other ${kind.color} cards"
+                    Text(
+                        "$others score nothing themselves, but some cards count them." + if (kind == Kind.LEADER) " Leave out buried leaders." else "",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    NumberField(others, "$others, ${names[player]}", current.others[kind], digits = 2) {
+                        change(current.copy(others = current.others.with(kind, it)))
+                    }
                 }
                 if (Card.SCIENTISTS_GUILD in current.cards && kind == Kind.GUILD) {
                     Text("Scientists Guild: its symbol counts under science, where it scores most.", style = MaterialTheme.typography.bodySmall)
@@ -152,8 +162,10 @@ private fun WonderSection(game: Game, player: Int, onChange: (Player) -> Unit) {
                 onChange(current.copy(halves = current.halves + (i to it)))
             }
         }
-        if (wonder == Wonder.ABU_SIMBEL) {
-            Text("Add the points of buried leaders on the score sheet, under Leaders.", style = MaterialTheme.typography.bodySmall)
+        stages.forEachIndexed { i, stage ->
+            if (!stage.buries || i !in current.built) return@forEachIndexed
+            val cost = "Cost of the leader buried at stage ${i + 1}"
+            NumberField(cost, "$cost, ${names[player]}", current.buried[i], digits = 1) { onChange(current.copy(buried = current.buried.with(i, it))) }
         }
     }
 }
@@ -163,6 +175,7 @@ private val Stage.label
     get() = when {
         halves != null -> ""
         symbol -> " (science symbol)"
+        buries -> " (buried leader)"
         points > 0 -> " (${points(points)})"
         else -> ""
     }
@@ -178,9 +191,9 @@ private fun note(card: Card): String? {
         Where.ALL -> "your and your neighbors'"
     }
     return when {
-        card == Card.DECORATORS_GUILD -> "7 if the whole wonder is built"
+        card.rule != null -> card.rule.note
         card.countsStages -> "counting $whose wonder stages"
-        card.counts.isNotEmpty() -> "counting $whose ${card.counts.joinToString(" and ") { it.color }} cards"
+        card.counts.isNotEmpty() -> "counting $whose ${card.counts.joinToString(" and ") { it.color }}${if (Kind.LEADER in card.counts) "s" else " cards"}"
         else -> null
     }
 }

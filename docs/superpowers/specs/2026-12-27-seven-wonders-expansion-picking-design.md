@@ -66,6 +66,8 @@ Gamers, Architects and Forgers are promo cards sold on their own, so they are li
 ## To check with the printed cards
 
 - Architect Firm (Cities, Age II): the wiki says 2 points on one page and 1 on another, and another source found no points at all. Needed for step 2.
+- Aganice with Enheduania: which happens first. Until then, the swap, then the extra symbol.
+- Whether a buried leader still counts as recruited, for the Diplomats Guild. Until then, no.
 - Whether two black cards can copy the same green card's symbol. Until then, yes.
 
 ## Approaches
