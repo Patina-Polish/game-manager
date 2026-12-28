@@ -108,8 +108,8 @@ internal fun chipColors(accent: Accent? = null): SelectableChipColors {
 
 /** Known cards keep their color when picked, so the outline is what marks them. */
 @Composable
-internal fun chipBorder(selected: Boolean) = FilterChipDefaults.filterChipBorder(
-    enabled = true, selected = selected,
+internal fun chipBorder(selected: Boolean, enabled: Boolean = true) = FilterChipDefaults.filterChipBorder(
+    enabled = enabled, selected = selected,
     selectedBorderColor = MaterialTheme.colorScheme.onSurface, selectedBorderWidth = 3.dp,
 )
 
@@ -120,15 +120,16 @@ internal fun <T> Chips(
     label: (T) -> String,
     icon: ((T) -> Int)? = null,
     accent: Accent? = null,
+    enabled: (T) -> Boolean = { true },
     onClick: (T) -> Unit,
 ) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach {
             FilterChip(
-                selected(it), { onClick(it) }, { Text(label(it)) },
+                selected(it), { onClick(it) }, { Text(label(it)) }, enabled = enabled(it),
                 leadingIcon = icon?.let { icon -> { Icon(painterResource(icon(it)), null, Modifier.size(FilterChipDefaults.IconSize)) } },
                 colors = chipColors(accent),
-                border = chipBorder(selected(it)),
+                border = chipBorder(selected(it), enabled(it)),
             )
         }
     }

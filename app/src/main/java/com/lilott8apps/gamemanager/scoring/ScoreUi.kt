@@ -34,10 +34,11 @@ internal fun <E> SetupScreen(
     expansionTitle: (E) -> String,
     picked: Set<E>,
     onPicked: (Set<E>) -> Unit,
-    onDone: () -> Unit,
-    action: String = "Score",
-    /** Another way to go on. */
-    other: Pair<String, () -> Unit>? = null,
+    /** Goes on to picking what each player has. */
+    onPick: () -> Unit,
+    /** Goes on to typing totals. */
+    onEnter: () -> Unit,
+    playersHint: String? = null,
     problem: String? = null,
     canRemove: (Int) -> Boolean = { false },
     onRemove: (Int) -> Unit = {},
@@ -45,10 +46,11 @@ internal fun <E> SetupScreen(
 ) {
     Scaffold(topBar = { TopAppBar({ Text(title) }, navigationIcon = { MenuButton() }) }) { padding ->
         Form(
-            action, enabled = problem == null, onAction = onDone, other = other, hint = problem,
+            "Pick cards", enabled = problem == null, onAction = onPick, other = "Enter totals" to onEnter, hint = problem,
             modifier = Modifier.padding(padding).consumeWindowInsets(padding).imePadding(),
         ) {
             Section("Players", accent = Accent.BLUE) {
+                if (playersHint != null) Text(playersHint, style = MaterialTheme.typography.bodySmall)
                 names.forEachIndexed { i, name ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
@@ -67,6 +69,46 @@ internal fun <E> SetupScreen(
             }
             Section("Expansions", accent = Accent.VIOLET) {
                 Chips(expansions, { it in picked }, expansionTitle, accent = Accent.VIOLET) { onPicked(if (it in picked) picked - it else picked + it) }
+            }
+        }
+    }
+}
+
+/** Everything one player has. The bar with their name and [points] stays in view, in a different color than the next player's. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PickScreen(names: List<String>, player: Int, points: Int, action: String, onDone: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val (bar, onBar) = if (player % 2 == 0) colors.primary to colors.onPrimary else colors.tertiary to colors.onTertiary
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("${names[player]}'s cards", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(points(points), style = MaterialTheme.typography.bodyMedium)
+                    }
+                },
+                navigationIcon = { MenuButton() },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = bar, titleContentColor = onBar, navigationIconContentColor = onBar),
+            )
+        },
+    ) { padding ->
+        Form(action, enabled = true, onAction = onDone, modifier = Modifier.padding(padding)) {
+            Text("Tap everything ${names[player]} has.", style = MaterialTheme.typography.titleMedium)
+            content()
+        }
+    }
+}
+
+/** Each player's points from what was picked, and a way back to it. */
+@Composable
+internal fun PickedSection(title: String, names: List<String>, pointsOf: (Int) -> Int, onChange: (Int) -> Unit) {
+    Section(title) {
+        names.forEachIndexed { i, name ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("$name: ${points(pointsOf(i))}", Modifier.weight(1f))
+                OutlinedButton({ onChange(i) }, Modifier.semantics { contentDescription = "Change $name's cards" }) { Text("Change") }
             }
         }
     }

@@ -23,5 +23,7 @@ fun headline(ranked: List<Ranked>, tiebreaker: String): String {
     }
 }
 
+fun points(points: Int) = if (points == 1) "1 point" else "$points points"
+
 /** What to call the player at [index], who may have no name yet. */
 fun label(name: String, index: Int) = name.trim().ifEmpty { "Player ${index + 1}" }

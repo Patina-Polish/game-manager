@@ -1,17 +1,9 @@
 package com.lilott8apps.gamemanager.sevenwondersduel
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import com.lilott8apps.gamemanager.rememberSaved
 import com.lilott8apps.gamemanager.scoring.*
 import com.lilott8apps.gamemanager.ui.*
@@ -36,13 +28,12 @@ fun DuelApp() {
         SetupScreen(
             TITLE, game.players.map { it.name }, { i, name -> player(i) { it.copy(name = name) } },
             Expansion.entries, { it.title }, game.expansions, { saved = game.copy(expansions = it) },
-            action = "Pick cards",
-            onDone = {
+            onPick = {
                 saved = game.copy(started = true, byCards = true)
                 picking = 0
                 changing = false
             },
-            other = "Enter totals" to { saved = game.copy(started = true, byCards = false) },
+            onEnter = { saved = game.copy(started = true, byCards = false) },
         )
         return
     }
@@ -54,7 +45,7 @@ fun DuelApp() {
         BackHandler { picking = if (changing || player == 0) null else player - 1 }
         // Starts each player at the top.
         key(player) {
-            PickScreen(game, player, if (next == null) "Done with ${names[player]}" else "Next: ${names[next]}'s cards", { saved = it }) { picking = next }
+            PickPieces(game, player, if (next == null) "Done with ${names[player]}" else "Next: ${names[next]}'s cards", { saved = it }) { picking = next }
         }
         return
     }
@@ -71,14 +62,7 @@ fun DuelApp() {
         }
         if (won != null) return@ScoreScreen
 
-        if (game.byCards) Section("Cards, wonders and tokens") {
-            names.forEachIndexed { i, name ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("$name: ${points(game.picked(i))}", Modifier.weight(1f))
-                    OutlinedButton({ picking = i; changing = true }, Modifier.semantics { contentDescription = "Change $name's cards" }) { Text("Change") }
-                }
-            }
-        }
+        if (game.byCards) PickedSection("Cards, wonders and tokens", names, game::picked) { picking = it; changing = true }
         Section("Military", accent = Accent.PINK) {
             Text("Points for the player the conflict pawn favors.", style = MaterialTheme.typography.bodySmall)
             Chips(listOf(0), { it == game.military }, { "Even" }, accent = Accent.PINK) { saved = game.copy(military = it) }
@@ -100,53 +84,32 @@ fun DuelApp() {
     }
 }
 
-/** Everything [player] has. The bar with their name stays in view. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Everything [player] has. */
 @Composable
-private fun PickScreen(game: Game, player: Int, action: String, onChange: (Game) -> Unit, onDone: () -> Unit) {
+private fun PickPieces(game: Game, player: Int, action: String, onChange: (Game) -> Unit, onDone: () -> Unit) {
     val names = game.labels
-    val colors = MaterialTheme.colorScheme
-    val (bar, onBar) = if (player == 0) colors.primary to colors.onPrimary else colors.tertiary to colors.onTertiary
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("${names[player]}'s cards", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(points(game.picked(player)), style = MaterialTheme.typography.bodyMedium)
-                    }
-                },
-                navigationIcon = { MenuButton() },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = bar, titleContentColor = onBar, navigationIconContentColor = onBar),
-            )
-        },
-    ) { padding ->
-        Form(action, enabled = true, onAction = onDone, modifier = Modifier.padding(padding)) {
-            Text("Tap everything ${names[player]} has.", style = MaterialTheme.typography.titleMedium)
-            if (game.expansions.isNotEmpty()) {
-                Text("Only base game pieces are listed. The score sheet has lines for the rest.", style = MaterialTheme.typography.bodyMedium)
-            }
-            game.kinds.forEach { kind ->
-                Section(kind.title, accent = kind.line?.accent) {
-                    if (kind.line == null) {
-                        val guilds = game.owners.keys.filter { it.counts == kind }
-                        Text("Needed for the ${guilds.joinToString { it.title }}.", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Chips(
-                        Piece.entries.filter { it.kind == kind }, { game.owners[it] == player },
-                        { piece -> piece.title + (game.owners[piece]?.takeIf { it != player }?.let { " (${names[it]}'s)" } ?: "") },
-                        accent = kind.line?.accent,
-                    ) { onChange(game.tapped(it, player)) }
-                    if (kind == Kind.GUILD) game.owners.filter { (piece, owner) -> piece.kind == kind && owner == player }.keys.forEach {
-                        Text(guildNote(it, game.counted(it)), style = MaterialTheme.typography.bodySmall)
-                    }
+    PickScreen(names, player, game.picked(player), action, onDone) {
+        if (game.expansions.isNotEmpty()) {
+            Text("Only base game pieces are listed. The score sheet has lines for the rest.", style = MaterialTheme.typography.bodyMedium)
+        }
+        game.kinds.forEach { kind ->
+            Section(kind.title, accent = kind.line?.accent) {
+                if (kind.line == null) {
+                    val guilds = game.owners.keys.filter { it.counts == kind }
+                    Text("Needed for the ${guilds.joinToString { it.title }}.", style = MaterialTheme.typography.bodySmall)
+                }
+                Chips(
+                    Piece.entries.filter { it.kind == kind }, { game.owners[it] == player },
+                    { piece -> piece.title + (game.owners[piece]?.takeIf { it != player }?.let { " (${names[it]}'s)" } ?: "") },
+                    accent = kind.line?.accent,
+                ) { onChange(game.tapped(it, player)) }
+                if (kind == Kind.GUILD) game.owners.filter { (piece, owner) -> piece.kind == kind && owner == player }.keys.forEach {
+                    Text(guildNote(it, game.counted(it)), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
     }
 }
-
-private fun points(points: Int) = if (points == 1) "1 point" else "$points points"
 
 /** What [guild] scores for, or what is missing if nothing. */
 private fun guildNote(guild: Piece, counted: Int): String {

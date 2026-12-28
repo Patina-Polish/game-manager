@@ -28,7 +28,7 @@ class ScoringTest {
         open("7 Wonders")
         rule.onNodeWithText("Player 1").performTextInput("Ann")
         rule.onNodeWithText("Leaders").performScrollTo().performClick()
-        tap("Score")
+        tap("Enter totals")
 
         enter("Military, Ann", "3")
         rule.onNodeWithContentDescription("Change sign of Military, Ann").performClick()
@@ -53,15 +53,45 @@ class ScoringTest {
         rule.onNodeWithContentDescription("More options").performClick()
         tap("Edit setup")
         rule.onNodeWithText("Ann").assertExists()
-        tap("Score")
+        tap("Enter totals")
         rule.onNodeWithContentDescription("Military, Ann").assertTextEquals("-3")
 
         rule.onNodeWithContentDescription("More options").performClick()
         tap("New game")
         rule.onNode(hasText("New game") and hasAnyAncestor(isDialog())).performClick()
         rule.onNodeWithText("Leaders").assertIsSelected()
-        tap("Score")
+        tap("Enter totals")
         rule.onNodeWithContentDescription("Military, Ann").assertTextEquals("")
+    }
+
+    @Test
+    fun picksSevenWondersCardsInSeatingOrder() {
+        open("7 Wonders")
+        listOf("Ann", "Bob", "Cat").forEachIndexed { i, name -> rule.onNodeWithText("Player ${i + 1}").performTextInput(name) }
+        tap("Pick cards")
+
+        listOf("Palace", "Magistrates Guild", "Study").forEach { rule.onNodeWithText(it).performScrollTo().performClick() }
+        tap("Next: Bob's cards")
+        rule.onNodeWithText("Palace (Ann's)").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("Altar").performScrollTo().performClick()
+        rule.onNodeWithText("Arena").performScrollTo().performClick()
+        rule.onNodeWithText("3").performScrollTo().performClick()
+        tap("Next: Cat's cards")
+        back()
+        rule.onNodeWithText("Bob's cards").assertExists()
+        tap("Next: Cat's cards")
+        tap("Done with Cat")
+
+        rule.onNodeWithText("Ann: 10 points").assertExists()
+        rule.onNodeWithText("Bob: 6 points").assertExists()
+        rule.onNodeWithContentDescription("Civilian (blue), Ann").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Change Ann's cards").performClick()
+        rule.onNodeWithText("Magistrates Guild: 1 point, counting your neighbors' blue cards").assertExists()
+        tap("Done with Ann")
+        enter("Gear, Ann", "1")
+        tap("Results")
+        rule.onNodeWithText("Ann wins").assertExists()
+        rule.onNodeWithText("Civilian (blue) 8 · Guilds (purple) 1 · Science 4").assertExists()
     }
 
     @Test

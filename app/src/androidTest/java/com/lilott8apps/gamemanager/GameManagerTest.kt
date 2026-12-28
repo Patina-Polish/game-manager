@@ -110,7 +110,7 @@ class GameManagerTest {
 
         switchTo("7 Wonders")
         check()
-        tap("Score")
+        tap("Enter totals")
         tap("Results")
         back()
         more("Edit setup")
