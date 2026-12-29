@@ -381,7 +381,7 @@ private fun GridScreen(game: Game, knowledge: Knowledge, onChange: (Game) -> Uni
         val anyDoubt = game.cardSet.categories.any { (_, cards) -> cards.any { card -> game.players.indices.any { knowledge.mark(it, card).doubtful } } }
         Text(
             (if (anyDoubt) "? in doubt, rests on a guess to check\n" else "") +
-                "○ has it   ✗ doesn't   · unknown   dashed % = chance they have it\n★ column = chance it's the solution\n★ green row = solution   crossed-out name = not the solution\nTap any mark or card to see why, or to add what you know.",
+                "○ has it   ✗ doesn't   · unknown   dashed % = chance they have it\n★ column = chance it's the solution\n★ green row = solution   crossed-out name = not the solution\nTap a card to say who has it, or any mark to see why.",
             Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium,
         )
     }
@@ -449,11 +449,19 @@ private fun Cell(player: String, card: String, mark: Mark, onSolution: Color?, m
     }
 }
 
-/** Explains a mark, and lets me settle it myself while it is open. [place]: a player, or [SOLUTION] for the card itself. */
+/** Explains a mark, and lets me settle it myself while it is open. [place]: a player, or [SOLUTION] for the card itself, which I can then give to a player. */
 @Composable
 private fun Why(knowledge: Knowledge, place: Int, card: String, onChange: (Game) -> Unit, onDismiss: () -> Unit) {
     val game = knowledge.game
-    val mine = game.deductions.find { it.place == place && it.card == card }
+    // For the card itself, that is also whoever I said has it, ahead of only having said it isn't the solution.
+    val mine = game.deductions.filter { it.card == card && (it.place == place || place == SOLUTION && it.holds) }.maxByOrNull { it.holds }
+    val answers = buildList {
+        if (place == SOLUTION) game.players.forEachIndexed { i, name -> if (knowledge.canDeduce(i, card)) add(name to Deduction(i, card, true)) }
+        if (knowledge.canDeduce(place, card)) {
+            add((if (place == SOLUTION) "Is the solution" else "Has it") to Deduction(place, card, true))
+            add((if (place == SOLUTION) "Isn't the solution" else "Doesn't have it") to Deduction(place, card, false))
+        }
+    }
     val explanation = if (place == SOLUTION) knowledge.explainSolution(card) else knowledge.explain(place, card)
     val others = explanation.deductions.filter { it != mine }
     AlertDialog(
@@ -471,14 +479,12 @@ private fun Why(knowledge: Knowledge, place: Int, card: String, onChange: (Game)
                     explanation.entries.forEach { Text(knowledge.evidence(it)) }
                 }
                 if (mine != null) OutlinedButton({ onDismiss(); onChange(game.forget(mine)) }) { Text("Remove your deduction") }
-                else if (knowledge.canDeduce(place, card)) {
+                if (answers.isNotEmpty()) {
                     HorizontalDivider()
-                    Text("Do you know for certain?", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                    Text(if (place == SOLUTION) "Who has it?" else "Do you know for certain?", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val answers = if (place == SOLUTION) listOf("Is the solution" to true, "Isn't the solution" to false)
-                        else listOf("Has it" to true, "Doesn't have it" to false)
-                        answers.forEach { (answer, holds) ->
-                            OutlinedButton({ onDismiss(); onChange(game.deduce(Deduction(place, card, holds))) }) { Text(answer) }
+                        answers.forEach { (answer, deduction) ->
+                            OutlinedButton({ onDismiss(); onChange(game.deduce(deduction)) }) { Text(answer) }
                         }
                     }
                 }

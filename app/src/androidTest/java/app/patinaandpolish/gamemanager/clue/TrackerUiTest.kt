@@ -283,4 +283,23 @@ class TrackerUiTest {
         rule.onNodeWithText("Your deductions").assertDoesNotExist()
         rule.runOnIdle { assertEquals(emptyList<Deduction>(), game!!.deductions) }
     }
+
+    @Test
+    fun tappingACardAssignsItsHolder() {
+        var game by mutableStateOf<Game?>(Game(CardSet.CLASSIC, listOf("Me", "Ann", "Bob"), setOf("Rope")))
+        rule.setContent { TrackerApp(game) { game = it } }
+        rule.onNodeWithText("Dagger").performClick()
+        rule.onNodeWithText("Who has it?").assertExists()
+        rule.onAllNodesWithText("Me").assertCountEquals(1) // only the column: my hand is already known
+        rule.onNodeWithText("Isn't the solution").performClick()
+        rule.onNodeWithText("Dagger").performClick() // still nobody's, so it can be assigned
+        rule.onAllNodesWithText("Ann").onLast().performClick()
+        rule.runOnIdle { assertEquals(listOf(Deduction(SOLUTION, "Dagger", false), Deduction(1, "Dagger", true)), game!!.deductions) }
+        rule.onNodeWithContentDescription("Ann, Dagger: certain, holds it").assertExists()
+
+        rule.onNodeWithContentDescription("Dagger, not the solution").performClick()
+        rule.onNodeWithText("Who has it?").assertDoesNotExist()
+        rule.onNodeWithText("Remove your deduction").performClick()
+        rule.runOnIdle { assertEquals(listOf(Deduction(SOLUTION, "Dagger", false)), game!!.deductions) }
+    }
 }
